@@ -210,8 +210,14 @@ public struct PlayerScoreExtractor: Sendable {
         }
 
         consider(cell.text, extraPenalty: 0)
-        for alternative in cell.alternativeTexts {
-            consider(alternative, extraPenalty: 0.05)
+        // Vision alternatives must not outrank a usable primary read. Peel costs 0.15–0.30 inside
+        // `bestHandwrittenScoreInteger`, while a flat +0.05 on an alternative would let a wrong
+        // single-digit candidate beat a correct peeled primary (`4|` → 4). Only consult alternatives
+        // (and then fragments) when the primary text produced nothing usable.
+        if best == nil {
+            for alternative in cell.alternativeTexts {
+                consider(alternative, extraPenalty: 0.05)
+            }
         }
         // Fragmented cell: joined text was unreadable, but one of the pieces is a clean digit.
         if best == nil, cell.observations.count > 1 {
@@ -266,12 +272,18 @@ public struct PlayerScoreExtractor: Sendable {
     }
 
     /// Cleans a name read from the gutter, rejecting anything that is clearly not one.
+    ///
+    /// Single-letter initials (`C`, `J`) are accepted: golfers routinely mark the name column with one
+    /// letter. Still reject tokens that are printed row labels.
     func cleanPlayerName(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return nil }
+        guard !trimmed.isEmpty else { return nil }
         let normalized = TextNormalizer.normalizeLabel(trimmed)
+        guard !normalized.isEmpty else { return nil }
         guard RowLabelLexicon.match(token: normalized) == nil else { return nil }
-        let letters = trimmed.filter { $0.isLetter }.count
+        let letters = trimmed.filter(\.isLetter).count
+        guard letters >= 1 else { return nil }
+        if normalized.allSatisfy(\.isLetter) { return trimmed }
         guard letters >= 2 else { return nil }
         return trimmed
     }

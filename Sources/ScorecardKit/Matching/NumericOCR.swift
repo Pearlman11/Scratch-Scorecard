@@ -111,17 +111,18 @@ public enum NumericOCR {
         return ordered
     }
 
-    /// Marks a recognizer routinely wraps around a handwritten digit: boxes, circles, strikethroughs,
-    /// hash marks, and the punctuation Vision invents from a pencil stroke that is not itself a glyph.
+    /// Marks a recognizer wraps around a value that are *never* digit stand-ins: circles, strikethrough
+    /// ticks, hash marks, and similar Vision noise.
     ///
-    /// Stripped before candidate generation so `(4)`, `[3]`, `*5*` and `~6` remain readable as scores.
-    /// Letters that stand for digits (`S`, `l`, `B`) are deliberately *not* in this set — those are
-    /// handled by `glyphToDigits`, because throwing them away would discard the only evidence left.
+    /// `[`, `]`, and `!` are deliberately **not** here — they also appear in `glyphToDigits` as a `1`,
+    /// and stripping them globally would turn a yardage `]71` into `71` instead of `171`. Matched
+    /// outer brackets are removed separately in `strippedForNumericReading` so a boxed `[171]` still
+    /// reads as 171 without sacrificing the lone-`]` glyph path.
     static let annotationNoise: Set<Character> = [
-        "(", ")", "[", "]", "{", "}",
+        "(", ")", "{", "}",
         "#", "*", "~", "^", "`", "\"",
         "°", "·", "•", "○", "●", "☐", "☑", "×", "+", "=",
-        "?", "!", ";"
+        "?", ";"
     ]
 
     /// The single best integer reading of a token, optionally constrained to a plausible range.
@@ -194,6 +195,18 @@ public enum NumericOCR {
         consider(raw, extraPenalty: 0)
 
         let cleaned = strippedForNumericReading(raw)
+        // A box edge often pads a digit with zeros: Vision reads a boxed `3` as `030`. When the
+        // zero-padded integer is itself out of range and exactly one non-zero digit remains, that
+        // digit is the reading — we never invent a value that was not in the token, and we leave
+        // in-range values like `10` alone.
+        if cleaned.count >= 2,
+           let padded = Int(cleaned.filter(\.isNumber)),
+           !plausibleRange.contains(padded) {
+            let nonzero = cleaned.filter { $0.isNumber && $0 != "0" }
+            if nonzero.count == 1 {
+                consider(String(nonzero), extraPenalty: 0.12)
+            }
+        }
         // Peel one leading or trailing non-digit glyph at a time. Two peels cover `l4|` and similar.
         if cleaned.count >= 2 {
             for peelCount in 1...min(2, cleaned.count - 1) {
@@ -229,11 +242,28 @@ public enum NumericOCR {
         return (best.value, best.penalty)
     }
 
-    /// Removes grouping separators, annotation wrappers and surrounding punctuation, keeping only glyphs
-    /// that could be digits.
+    /// Removes grouping separators, matched outer wrappers and surrounding punctuation, keeping only
+    /// glyphs that could be digits.
+    ///
+    /// Matched `[…]` / `(…)` / `{…}` pairs are peeled as wrappers first so a boxed yardage `[171]`
+    /// becomes `171`. A *lone* `]`, `[`, or `!` is kept for `glyphToDigits` (→ `1`), which is what
+    /// recovers `]71` → 171 on printed course data.
     static func strippedForNumericReading(_ raw: String) -> String {
+        var working = raw
+        let wrapperPairs: [(Character, Character)] = [("(", ")"), ("[", "]"), ("{", "}")]
+        var peeled = true
+        while peeled {
+            peeled = false
+            for (open, close) in wrapperPairs where working.count >= 2 {
+                if working.first == open, working.last == close {
+                    working = String(working.dropFirst().dropLast())
+                    peeled = true
+                }
+            }
+        }
+
         var out = ""
-        for character in raw {
+        for character in working {
             if character == "," || character == " " || character == "." || character == "'" || character == "-" || character == "_" {
                 continue
             }

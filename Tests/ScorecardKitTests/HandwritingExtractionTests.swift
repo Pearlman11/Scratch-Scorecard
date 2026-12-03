@@ -95,6 +95,27 @@ final class HandwritingExtractionTests: XCTestCase {
         XCTAssertEqual(field.provenance, .ocr)
     }
 
+    func testVisionAlternativeDoesNotBeatAPeeledPrimary() {
+        // Primary `4|` peels to 4 (peel penalty ~0.15). A Vision alternative of `9` with only +0.05
+        // must not win — that was the mis-priority the PR review flagged.
+        let extractor = PlayerScoreExtractor()
+        let cell = TableCell(
+            holeNumber: 4,
+            observations: [
+                TextObservation(
+                    text: "4|",
+                    rect: CardRect(x: 0.30, y: 0.50, width: 0.03, height: 0.03),
+                    confidence: 0.55,
+                    alternativeTexts: ["9"]
+                )
+            ],
+            rect: CardRect(x: 0.30, y: 0.50, width: 0.03, height: 0.03)
+        )
+        let field = extractor.readScore(cell: cell, columnIsInterpolated: false, par: 3)
+        XCTAssertEqual(field.value, 4)
+        XCTAssertEqual(field.rawText, "4|")
+    }
+
     func testFragmentedCellWithMarkPlusDigitRecoversTheDigit() {
         let extractor = PlayerScoreExtractor()
         // Vision sometimes returns the strikethrough/box mark and the digit as two observations in one

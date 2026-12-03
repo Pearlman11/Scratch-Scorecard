@@ -61,6 +61,18 @@ final class NumericOCRTests: XCTestCase {
         XCTAssertEqual(NumericOCR.bestInteger(from: "*5*")?.value, 5)
     }
 
+    func testLoneBracketOrBangStillExpandsAsGlyphOneForYardages() {
+        // `[` / `]` / `!` are digit-1 stand-ins for printed yardages. They must not be stripped as
+        // annotation noise, or `]71` collapses to 71 instead of recovering 171.
+        XCTAssertTrue(NumericOCR.integerCandidates(from: "]71").contains(171))
+        XCTAssertTrue(NumericOCR.integerCandidates(from: "!71").contains(171))
+        XCTAssertTrue(NumericOCR.integerCandidates(from: "[71").contains(171))
+        XCTAssertEqual(NumericOCR.bestInteger(from: "]71")?.value, 171)
+        XCTAssertEqual(NumericOCR.bestInteger(from: "!71")?.value, 171)
+        // Matched outer brackets are still wrappers, not a leading glyph-1.
+        XCTAssertEqual(NumericOCR.bestInteger(from: "[171]")?.value, 171)
+    }
+
     func testScoreReadingPrefersSingleDigitWhenNoiseExpandsToTwo() {
         let reading = NumericOCR.bestInteger(
             from: "4|",

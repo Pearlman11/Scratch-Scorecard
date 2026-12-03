@@ -137,7 +137,8 @@ public enum RowLabelLexicon {
     /// True when a label gutter looks like a person's name rather than a printed row label.
     ///
     /// Used only as corroboration: an unreadable or blank name never disqualifies a player row, because
-    /// golfers routinely leave the name column empty.
+    /// golfers routinely leave the name column empty. Single-letter initials count — real cards often
+    /// only have a `C` or `J` in the gutter.
     public static func looksLikePlayerName(_ labelTokens: [String]) -> Bool {
         let normalized = labelTokens.map(TextNormalizer.normalizeLabel).filter { !$0.isEmpty }
         guard !normalized.isEmpty else { return false }
@@ -145,7 +146,6 @@ public enum RowLabelLexicon {
             if match(token: token) != nil { return false }
             if teeDecorations.contains(token) { return false }
         }
-        // A name is alphabetic and at least two characters long.
-        return normalized.contains { $0.count >= 2 && $0.allSatisfy { $0.isLetter } }
+        return normalized.contains { !$0.isEmpty && $0.allSatisfy { $0.isLetter } }
     }
 }
