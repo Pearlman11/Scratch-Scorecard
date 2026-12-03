@@ -55,6 +55,24 @@ final class NumericOCRTests: XCTestCase {
         XCTAssertTrue(NumericOCR.integerCandidates(from: "33B").contains(333))
     }
 
+    func testAnnotationWrappersAreStrippedBeforeCandidateGeneration() {
+        XCTAssertTrue(NumericOCR.integerCandidates(from: "(333)").contains(333))
+        XCTAssertTrue(NumericOCR.integerCandidates(from: "[171]").contains(171))
+        XCTAssertEqual(NumericOCR.bestInteger(from: "*5*")?.value, 5)
+    }
+
+    func testScoreReadingPrefersSingleDigitWhenNoiseExpandsToTwo() {
+        let reading = NumericOCR.bestInteger(
+            from: "4|",
+            plausibleRange: 1...15,
+            preferSingleDigitInRange: true
+        )
+        XCTAssertEqual(reading?.value, 4)
+        // Without the preference, glyph expansion of `|` → 1 produces 41 and rejects it as out of range.
+        let naive = NumericOCR.bestInteger(from: "4|", plausibleRange: 1...15)
+        XCTAssertEqual(naive?.penalty, 1.0)
+    }
+
     func testSimilarityScoring() {
         XCTAssertEqual(NumericOCR.similarity(observedText: "333", expected: 333), 1.0)
         XCTAssertEqual(NumericOCR.similarity(observedText: "33B", expected: 333), 1.0, "A letter is a clean read of its digit")
