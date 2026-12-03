@@ -78,6 +78,24 @@ public struct ScorecardLayoutDetector: ScorecardLayoutDetecting {
 
         resolveParVersusPlayerRows(rows: &rows, sections: sections)
 
+        // Only rewrite Vision's jammed handwriting runs on rows we already believe are player scores.
+        // Running this before classification shredded printed yardage/OUT totals into phantom score rows.
+        for section in sections {
+            for rowIndex in section.rowIndices {
+                guard rows.indices.contains(rowIndex) else { continue }
+                guard rows[rowIndex].role.isPlayerData else { continue }
+                rows[rowIndex].observations = WideDigitObservationSplitter.expand(
+                    rows[rowIndex].observations,
+                    holeColumns: section.holeColumns,
+                    aggregateColumns: section.aggregateColumns
+                )
+                if let first = rows[rowIndex].observations.first {
+                    rows[rowIndex].rect = rows[rowIndex].observations.dropFirst()
+                        .reduce(first.rect) { $0.union($1.rect) }
+                }
+            }
+        }
+
         return DetectedTable(
             rows: rows,
             sections: sections,

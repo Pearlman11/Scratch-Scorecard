@@ -115,7 +115,7 @@ public struct PlayerScoreExtractor: Sendable {
                 // though they duplicate information already in the row.
                 for cell in TableCellReader.aggregateCells(in: row, section: section) {
                     guard !cell.isEmpty else { continue }
-                    let field = readSubtotal(cell: cell, holeCount: holeCount)
+                    let field = readSubtotal(cell: cell, kind: cell.aggregateKind, holeCount: holeCount)
                     switch cell.aggregateKind {
                     case .out: if !entry.out.hasValue { entry.out = field }
                     case .inward: if !entry.inward.hasValue { entry.inward = field }
@@ -156,7 +156,7 @@ public struct PlayerScoreExtractor: Sendable {
         guard !cell.isEmpty else { return .empty }
 
         let raw = cell.text
-        guard let reading = NumericOCR.bestInteger(from: raw, plausibleRange: ScoreMath.plausibleScoreRange),
+        guard let reading = bestScoreReading(for: cell),
               reading.penalty < 1.0 else {
             // Something was written here but it could not be read as a stroke count. Say so, rather than
             // leaving the golfer to wonder whether the parser saw the cell at all.
@@ -180,15 +180,73 @@ public struct PlayerScoreExtractor: Sendable {
         return ParsedField(value: reading.value, confidence: min(1, confidence), provenance: .ocr, rawText: raw)
     }
 
+    /// Best stroke-count reading of a cell, tolerant of the noise handwriting produces.
+    ///
+    /// Tries, in order: the joined cell text (Vision sometimes splits a multi-digit yardage — for scores
+    /// the join is still the right first guess); each Vision alternative on a single-observation cell;
+    /// then each observation on its own when the join failed. The last path recovers a digit sitting next
+    /// to a non-numeric mark (`~` + `4`) that concatenation would otherwise poison. Nothing here fills a
+    /// blank — every candidate comes from text that was actually observed.
+    func bestScoreReading(for cell: TableCell) -> (value: Int, penalty: Double)? {
+        let range = ScoreMath.plausibleScoreRange
+        var best: (value: Int, penalty: Double)?
+
+        func consider(_ raw: String, extraPenalty: Double) {
+            guard let reading = NumericOCR.bestInteger(
+                from: raw,
+                plausibleRange: range,
+                preferSingleDigitInRange: true
+            ), reading.penalty < 1.0 else { return }
+            let penalized = (reading.value, min(1.0, reading.penalty + extraPenalty))
+            if let current = best {
+                if penalized.1 < current.penalty
+                    || (abs(penalized.1 - current.penalty) < 1e-9
+                        && String(penalized.0).count < String(current.value).count) {
+                    best = penalized
+                }
+            } else {
+                best = penalized
+            }
+        }
+
+        consider(cell.text, extraPenalty: 0)
+        // Vision alternatives must not outrank a usable primary read. Peel costs 0.15–0.30 inside
+        // `bestHandwrittenScoreInteger`, while a flat +0.05 on an alternative would let a wrong
+        // single-digit candidate beat a correct peeled primary (`4|` → 4). Only consult alternatives
+        // (and then fragments) when the primary text produced nothing usable.
+        if best == nil {
+            for alternative in cell.alternativeTexts {
+                consider(alternative, extraPenalty: 0.05)
+            }
+        }
+        // Fragmented cell: joined text was unreadable, but one of the pieces is a clean digit.
+        if best == nil, cell.observations.count > 1 {
+            for observation in cell.observations {
+                consider(observation.trimmed, extraPenalty: 0.1)
+            }
+        }
+        return best
+    }
+
     /// Reads a written OUT / IN / TOTAL cell.
     ///
-    /// Bounded by what a real round can produce — nine (or eighteen) holes at one stroke minimum, capped
-    /// generously above any plausible score. A reading outside that is discarded rather than kept, because
-    /// a wrong subtotal is worse than none: the checksum solver trusts it enough to write a score from it.
-    func readSubtotal(cell: TableCell, holeCount: Int) -> ParsedField<Int> {
+    /// Bounded by what a real round can produce for *that* aggregate — nine holes for OUT/IN, the card's
+    /// hole count for TOTAL — at one stroke minimum, capped generously above any plausible score. Using
+    /// the 18-hole floor for a front-nine OUT would reject a legitimate executive-course nine in the
+    /// teens (Steel Canyon's front par is 31; a good nine can sit well below 18×1). A reading outside the
+    /// range is discarded rather than kept, because a wrong subtotal is worse than none: the checksum
+    /// solver trusts it enough to write a score from it.
+    func readSubtotal(cell: TableCell, kind: AggregateColumn.Kind?, holeCount: Int) -> ParsedField<Int> {
         guard !cell.isEmpty else { return .empty }
-        let holesInTotal = holeCount > 9 ? 18 : 9
-        let range = holesInTotal...(holesInTotal * ScoreMath.plausibleScoreRange.upperBound)
+        let holesRepresented: Int
+        switch kind {
+        case .out, .inward:
+            holesRepresented = min(9, max(holeCount, 1))
+        case .total, .none:
+            holesRepresented = max(holeCount, 1)
+        }
+        let range = holesRepresented...(holesRepresented * ScoreMath.plausibleScoreRange.upperBound)
+        // Subtotals are multi-digit by nature — do not prefer single-digit peelings.
         guard let reading = NumericOCR.bestInteger(from: cell.text, plausibleRange: range),
               reading.penalty < 1.0 else {
             return ParsedField(value: nil, confidence: 0, provenance: .ocr, rawText: cell.text)
@@ -214,12 +272,18 @@ public struct PlayerScoreExtractor: Sendable {
     }
 
     /// Cleans a name read from the gutter, rejecting anything that is clearly not one.
+    ///
+    /// Single-letter initials (`C`, `J`) are accepted: golfers routinely mark the name column with one
+    /// letter. Still reject tokens that are printed row labels.
     func cleanPlayerName(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return nil }
+        guard !trimmed.isEmpty else { return nil }
         let normalized = TextNormalizer.normalizeLabel(trimmed)
+        guard !normalized.isEmpty else { return nil }
         guard RowLabelLexicon.match(token: normalized) == nil else { return nil }
-        let letters = trimmed.filter { $0.isLetter }.count
+        let letters = trimmed.filter(\.isLetter).count
+        guard letters >= 1 else { return nil }
+        if normalized.allSatisfy(\.isLetter) { return trimmed }
         guard letters >= 2 else { return nil }
         return trimmed
     }

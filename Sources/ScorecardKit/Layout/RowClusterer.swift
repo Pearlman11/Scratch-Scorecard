@@ -21,18 +21,29 @@ public struct RowClusterer: Sendable {
         /// when estimating skew.
         public var neighbourMaxGap: Double
 
+        /// Extra slack, as a multiple of median glyph height, used only when merging horizontally
+        /// complementary fragments of one handwritten row that the first pass split apart.
+        public var fragmentMergeToleranceFactor: Double
+        /// Maximum horizontal overlap ratio at which two nearby clusters are still treated as
+        /// complementary fragments of one row rather than two stacked rows.
+        public var fragmentMaxHorizontalOverlap: Double
+
         public init(
             rowToleranceFactor: Double = 0.62,
             forcedOverlapRatio: Double = 0.40,
             maxSkewRadians: Double = 0.21,
             minSkewRadians: Double = 0.0035,
-            neighbourMaxGap: Double = 0.14
+            neighbourMaxGap: Double = 0.14,
+            fragmentMergeToleranceFactor: Double = 0.85,
+            fragmentMaxHorizontalOverlap: Double = 0.35
         ) {
             self.rowToleranceFactor = rowToleranceFactor
             self.forcedOverlapRatio = forcedOverlapRatio
             self.maxSkewRadians = maxSkewRadians
             self.minSkewRadians = minSkewRadians
             self.neighbourMaxGap = neighbourMaxGap
+            self.fragmentMergeToleranceFactor = fragmentMergeToleranceFactor
+            self.fragmentMaxHorizontalOverlap = fragmentMaxHorizontalOverlap
         }
     }
 
@@ -165,11 +176,69 @@ public struct RowClusterer: Sendable {
         }
         if !currentCluster.isEmpty { clusters.append(currentCluster) }
 
-        return clusters.enumerated().map { index, cluster in
+        // Handwriting varies in glyph height enough that cells of one score row can land in two y-bands
+        // after the first greedy pass. A second pass reunites horizontally complementary fragments
+        // without gluing a player row onto the printed row above it (those occupy the same x-range).
+        let merged = mergeFragmentedRows(clusters, medianHeight: medianHeight)
+
+        return merged.enumerated().map { index, cluster in
             let ordered = cluster.sorted { $0.rect.minX < $1.rect.minX }
             let rect = ordered.dropFirst().reduce(ordered[0].rect) { $0.union($1.rect) }
             return DetectedRow(index: index, observations: ordered, rect: rect)
         }
+    }
+
+    /// Rejoins adjacent clusters that look like pieces of one row rather than two stacked rows.
+    func mergeFragmentedRows(
+        _ clusters: [[TextObservation]],
+        medianHeight: Double
+    ) -> [[TextObservation]] {
+        guard clusters.count >= 2 else { return clusters }
+        let mergeTolerance = max(medianHeight * configuration.fragmentMergeToleranceFactor, 0.006)
+
+        var result: [[TextObservation]] = []
+        var index = 0
+        while index < clusters.count {
+            var current = clusters[index]
+            var currentMean = meanY(current)
+            var nextIndex = index + 1
+            while nextIndex < clusters.count {
+                let candidate = clusters[nextIndex]
+                let candidateMean = meanY(candidate)
+                guard abs(candidateMean - currentMean) <= mergeTolerance else { break }
+                guard areHorizontallyComplementary(current, candidate) else { break }
+                current += candidate
+                currentMean = meanY(current)
+                nextIndex += 1
+            }
+            result.append(current)
+            index = nextIndex
+        }
+        return result
+    }
+
+    /// Two clusters belong to one row when they sit in roughly the same band but cover different
+    /// horizontal spans — the classic "holes 1–8 in one band, 9–18 a hair lower" handwriting split.
+    /// Stacked rows (par above player, two golfers) share nearly the same x-range and must not merge.
+    func areHorizontallyComplementary(
+        _ lhs: [TextObservation],
+        _ rhs: [TextObservation]
+    ) -> Bool {
+        guard let left = unionRect(of: lhs), let right = unionRect(of: rhs) else { return false }
+        let overlap = max(0, min(left.maxX, right.maxX) - max(left.minX, right.minX))
+        let smallerWidth = min(left.width, right.width)
+        guard smallerWidth > 1e-9 else { return false }
+        return (overlap / smallerWidth) <= configuration.fragmentMaxHorizontalOverlap
+    }
+
+    func meanY(_ observations: [TextObservation]) -> Double {
+        guard !observations.isEmpty else { return 0 }
+        return observations.map(\.rect.midY).reduce(0, +) / Double(observations.count)
+    }
+
+    func unionRect(of observations: [TextObservation]) -> CardRect? {
+        guard let first = observations.first else { return nil }
+        return observations.dropFirst().reduce(first.rect) { $0.union($1.rect) }
     }
 
     // MARK: - Helpers

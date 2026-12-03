@@ -18,7 +18,11 @@ let package = Package(
         .testTarget(
             name: "ScorecardKitTests",
             dependencies: ["ScorecardKit"],
-            path: "Tests/ScorecardKitTests"
+            path: "Tests/ScorecardKitTests",
+            resources: [
+                .copy("Fixtures/steel-canyon-scorecard-ocr.json"),
+                .copy("Fixtures/steel-canyon-scorecard.jpg")
+            ]
         )
     ]
 )

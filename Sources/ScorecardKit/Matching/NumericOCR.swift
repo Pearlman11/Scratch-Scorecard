@@ -111,14 +111,39 @@ public enum NumericOCR {
         return ordered
     }
 
+    /// Marks a recognizer wraps around a value that are *never* digit stand-ins: circles, strikethrough
+    /// ticks, hash marks, and similar Vision noise.
+    ///
+    /// `[`, `]`, and `!` are deliberately **not** here — they also appear in `glyphToDigits` as a `1`,
+    /// and stripping them globally would turn a yardage `]71` into `71` instead of `171`. Matched
+    /// outer brackets are removed separately in `strippedForNumericReading` so a boxed `[171]` still
+    /// reads as 171 without sacrificing the lone-`]` glyph path.
+    static let annotationNoise: Set<Character> = [
+        "(", ")", "{", "}",
+        "#", "*", "~", "^", "`", "\"",
+        "°", "·", "•", "○", "●", "☐", "☑", "×", "+", "=",
+        "?", ";"
+    ]
+
     /// The single best integer reading of a token, optionally constrained to a plausible range.
     ///
     /// `penalty` is `0` for a clean digits-only read and grows as the reading relies on glyph substitution,
     /// so callers can lower a field's confidence instead of pretending the read was clean.
+    ///
+    /// - Parameter preferSingleDigitInRange: for handwritten *score* cells. Vision often attaches a stroke,
+    ///   box edge or stray mark that expands into a second digit (`4|` → 41, `l4` → 14). Golf scores are
+    ///   almost always one digit, so when a single-digit reading fits the range it is preferred over a
+    ///   multi-digit one produced by peeling or expanding that noise. Never invents a value from an empty
+    ///   cell — it only chooses among readings the token itself supports.
     public static func bestInteger(
         from raw: String,
-        plausibleRange: ClosedRange<Int>? = nil
+        plausibleRange: ClosedRange<Int>? = nil,
+        preferSingleDigitInRange: Bool = false
     ) -> (value: Int, penalty: Double)? {
+        if preferSingleDigitInRange, let range = plausibleRange {
+            return bestHandwrittenScoreInteger(from: raw, plausibleRange: range)
+        }
+
         let candidates = integerCandidates(from: raw)
         guard !candidates.isEmpty else { return nil }
 
@@ -136,13 +161,113 @@ public enum NumericOCR {
         return (candidates[0], min(1.0, basePenalty))
     }
 
-    /// Removes grouping separators and surrounding punctuation, keeping only glyphs that could be digits.
+    /// Score-cell reading that recovers a digit from annotation noise without inventing one.
+    ///
+    /// Tries the raw token, then versions with leading/trailing glyph-substitutions peeled off (a box edge
+    /// read as `|`, a leading pencil flick read as `l`). Among in-range candidates, a single digit wins
+    /// over a multi-digit expansion of that noise.
+    static func bestHandwrittenScoreInteger(
+        from raw: String,
+        plausibleRange: ClosedRange<Int>
+    ) -> (value: Int, penalty: Double)? {
+        struct Scored {
+            var value: Int
+            var penalty: Double
+            var digitCount: Int
+        }
+        var scored: [Scored] = []
+
+        func consider(_ token: String, extraPenalty: Double) {
+            let candidates = integerCandidates(from: token)
+            guard !candidates.isEmpty else { return }
+            let cleaned = strippedForNumericReading(token)
+            let substitutions = cleaned.filter { !$0.isNumber }.count
+            let basePenalty = Double(substitutions) * 0.25 + extraPenalty
+            for (index, candidate) in candidates.enumerated() where plausibleRange.contains(candidate) {
+                scored.append(Scored(
+                    value: candidate,
+                    penalty: min(1.0, basePenalty + Double(index) * 0.1),
+                    digitCount: String(candidate).count
+                ))
+            }
+        }
+
+        consider(raw, extraPenalty: 0)
+
+        let cleaned = strippedForNumericReading(raw)
+        // A box edge often pads a digit with zeros: Vision reads a boxed `3` as `030`. When the
+        // zero-padded integer is itself out of range and exactly one non-zero digit remains, that
+        // digit is the reading — we never invent a value that was not in the token, and we leave
+        // in-range values like `10` alone.
+        if cleaned.count >= 2,
+           let padded = Int(cleaned.filter(\.isNumber)),
+           !plausibleRange.contains(padded) {
+            let nonzero = cleaned.filter { $0.isNumber && $0 != "0" }
+            if nonzero.count == 1 {
+                consider(String(nonzero), extraPenalty: 0.12)
+            }
+        }
+        // Peel one leading or trailing non-digit glyph at a time. Two peels cover `l4|` and similar.
+        if cleaned.count >= 2 {
+            for peelCount in 1...min(2, cleaned.count - 1) {
+                let peeledLeading = String(cleaned.dropFirst(peelCount))
+                let peeledTrailing = String(cleaned.dropLast(peelCount))
+                // Only peel characters that look like glyph noise, not real digits — otherwise `14`
+                // would collapse to `4` and silently rewrite a rare but legitimate double-digit score.
+                if cleaned.prefix(peelCount).allSatisfy({ !$0.isNumber }) {
+                    consider(peeledLeading, extraPenalty: 0.15 * Double(peelCount))
+                }
+                if cleaned.suffix(peelCount).allSatisfy({ !$0.isNumber }) {
+                    consider(peeledTrailing, extraPenalty: 0.15 * Double(peelCount))
+                }
+            }
+        }
+
+        guard !scored.isEmpty else {
+            // Mirror bestInteger: if anything decoded but nothing fit the range, surface it as rejected.
+            if let fallback = integerCandidates(from: raw).first {
+                return (fallback, 1.0)
+            }
+            return nil
+        }
+
+        // Single-digit scores first (the common case), then lowest penalty, then smallest value as a
+        // stable tie-break — never a "most plausible golf score" heuristic that would invent data.
+        scored.sort {
+            if $0.digitCount != $1.digitCount { return $0.digitCount < $1.digitCount }
+            if abs($0.penalty - $1.penalty) > 1e-9 { return $0.penalty < $1.penalty }
+            return $0.value < $1.value
+        }
+        let best = scored[0]
+        return (best.value, best.penalty)
+    }
+
+    /// Removes grouping separators, matched outer wrappers and surrounding punctuation, keeping only
+    /// glyphs that could be digits.
+    ///
+    /// Matched `[…]` / `(…)` / `{…}` pairs are peeled as wrappers first so a boxed yardage `[171]`
+    /// becomes `171`. A *lone* `]`, `[`, or `!` is kept for `glyphToDigits` (→ `1`), which is what
+    /// recovers `]71` → 171 on printed course data.
     static func strippedForNumericReading(_ raw: String) -> String {
+        var working = raw
+        let wrapperPairs: [(Character, Character)] = [("(", ")"), ("[", "]"), ("{", "}")]
+        var peeled = true
+        while peeled {
+            peeled = false
+            for (open, close) in wrapperPairs where working.count >= 2 {
+                if working.first == open, working.last == close {
+                    working = String(working.dropFirst().dropLast())
+                    peeled = true
+                }
+            }
+        }
+
         var out = ""
-        for character in raw {
+        for character in working {
             if character == "," || character == " " || character == "." || character == "'" || character == "-" || character == "_" {
                 continue
             }
+            if annotationNoise.contains(character) { continue }
             out.append(character)
         }
         return out

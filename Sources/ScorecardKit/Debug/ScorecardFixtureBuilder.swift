@@ -34,6 +34,9 @@ public enum ScorecardFixtureBuilder {
         public var heightScale: Double
         /// Per-cell height jitter as a fraction, applied deterministically. Non-zero for handwriting.
         public var heightJitter: Double
+        /// Per-cell vertical centre jitter as a fraction of nominal text height. Models the uneven baseline
+        /// of pencil scores that can split one row into two clusters if left unmerged.
+        public var verticalJitter: Double
 
         public init(
             label: String? = nil,
@@ -43,7 +46,8 @@ public enum ScorecardFixtureBuilder {
             total: String? = nil,
             confidence: Double = 0.95,
             heightScale: Double = 1.0,
-            heightJitter: Double = 0
+            heightJitter: Double = 0,
+            verticalJitter: Double = 0
         ) {
             self.label = label
             self.cellsByHole = cellsByHole
@@ -53,6 +57,7 @@ public enum ScorecardFixtureBuilder {
             self.confidence = confidence
             self.heightScale = heightScale
             self.heightJitter = heightJitter
+            self.verticalJitter = verticalJitter
         }
 
         /// A printed row of integers.
@@ -65,14 +70,21 @@ public enum ScorecardFixtureBuilder {
             return Row(label: label, cellsByHole: cells, confidence: confidence, heightScale: 1.0, heightJitter: 0)
         }
 
-        /// A handwritten row: lower confidence and uneven glyph heights, like the real thing.
+        /// A handwritten row: lower confidence, uneven glyph heights and a slightly wandering baseline.
         public static func handwritten(label: String?, values: [Int?], startingHole: Int = 1, confidence: Double = 0.55) -> Row {
             var cells: [Int: String] = [:]
             for (offset, value) in values.enumerated() {
                 guard let value else { continue }
                 cells[startingHole + offset] = String(value)
             }
-            return Row(label: label, cellsByHole: cells, confidence: confidence, heightScale: 1.15, heightJitter: 0.28)
+            return Row(
+                label: label,
+                cellsByHole: cells,
+                confidence: confidence,
+                heightScale: 1.15,
+                heightJitter: 0.28,
+                verticalJitter: 0.22
+            )
         }
     }
 
@@ -266,13 +278,15 @@ public enum ScorecardFixtureBuilder {
                 }
                 guard let text, !text.isEmpty else { continue }
                 // Deterministic jitter so a test that fails is reproducible.
-                let jitter = row.heightJitter == 0
+                let phase = Double((index * 37 + rowIndex * 11) % 7) / 6.0 - 0.5
+                let jitter = row.heightJitter == 0 ? 0 : row.heightJitter * phase * 2
+                let yJitter = row.verticalJitter == 0
                     ? 0
-                    : row.heightJitter * (Double((index * 37 + rowIndex * 11) % 7) / 6.0 - 0.5) * 2
+                    : nominalTextHeight * row.verticalJitter * phase * 2
                 observations.append(cellObservation(
                     text,
                     centerX: center(ofSlotAt: index),
-                    centerY: y,
+                    centerY: y + yJitter,
                     confidence: row.confidence,
                     heightScale: row.heightScale * (1 + jitter)
                 ))
