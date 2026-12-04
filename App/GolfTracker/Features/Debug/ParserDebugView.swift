@@ -2,6 +2,7 @@
 import SwiftUI
 import SwiftData
 import PhotosUI
+import UniformTypeIdentifiers
 import ScorecardKit
 
 /// The parser inspector. Development builds only.
@@ -24,6 +25,7 @@ struct ParserDebugView: View {
     @State private var errorMessage: String?
     @State private var overlay: OverlayMode = .observations
     @State private var showsNormalized = false
+    @State private var showingFileImporter = false
 
     enum OverlayMode: String, CaseIterable, Identifiable {
         case none = "None"
@@ -50,36 +52,91 @@ struct ParserDebugView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     PhotosPicker(selection: $photoSelection, matching: .images) {
-                        Image(systemName: "photo.badge.plus")
+                        Label("Photos", systemImage: "photo.on.rectangle")
                     }
+                    .accessibilityLabel("Import from Photos")
+
+                    Button {
+                        showingFileImporter = true
+                    } label: {
+                        Label("Files", systemImage: "folder")
+                    }
+                    .accessibilityLabel("Import image file")
                 }
             }
             .onChange(of: photoSelection) { _, item in
                 Task { await load(item) }
             }
+            .fileImporter(
+                isPresented: $showingFileImporter,
+                allowedContentTypes: [.image, .jpeg, .png, .heic],
+                allowsMultipleSelection: false
+            ) { result in
+                Task { await loadFile(result) }
+            }
+            .overlay {
+                if isWorking {
+                    ZStack {
+                        Color.black.opacity(0.2).ignoresSafeArea()
+                        ProgressView("Reading card…")
+                            .padding(20)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 20) {
-            ContentUnavailableView {
-                Label("No scan loaded", systemImage: "ladybug")
-            } description: {
-                Text("Import a scorecard photo to inspect every stage of the parse.")
-            }
+        ScrollView {
+            VStack(spacing: 20) {
+                ContentUnavailableView {
+                    Label("Import a scorecard photo", systemImage: "ladybug")
+                } description: {
+                    Text("Drop in a real card to inspect every parse stage — OCR boxes, rows, columns, and per-cell confidence.")
+                }
 
-            Button("Run the Steel Canyon fixture") { runSyntheticFixture() }
-                .buttonStyle(.bordered)
+                VStack(spacing: 12) {
+                    PhotosPicker(selection: $photoSelection, matching: .images) {
+                        Label("Import from Photos", systemImage: "photo.badge.plus")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: Theme.minimumTapTarget + 4)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
 
-            if isWorking { ProgressView() }
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal)
+                    Button {
+                        showingFileImporter = true
+                    } label: {
+                        Label("Choose Image File", systemImage: "folder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: Theme.minimumTapTarget)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("Run the Steel Canyon fixture") { runSyntheticFixture() }
+                        .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, Theme.cardPadding)
+
+                Text("Photo import is the tuning path. The synthetic fixture only confirms the pipeline is healthy before a real card is blamed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Theme.cardPadding)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal)
+                }
             }
+            .padding(.vertical, 24)
         }
     }
 
@@ -87,6 +144,22 @@ struct ParserDebugView: View {
 
     private func inspector(scan: ScorecardScanResult, report: ParserDebugReport) -> some View {
         List {
+            Section {
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    Label("Import another photo", systemImage: "photo.badge.plus")
+                }
+                Button {
+                    showingFileImporter = true
+                } label: {
+                    Label("Import image file", systemImage: "folder")
+                }
+                Button("Run the Steel Canyon fixture") { runSyntheticFixture() }
+            } header: {
+                Text("Photo")
+            } footer: {
+                Text("Re-import after changing extractor thresholds — this is the tuning loop.")
+            }
+
             Section {
                 Picker("Overlay", selection: $overlay) {
                     ForEach(OverlayMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
@@ -102,6 +175,12 @@ struct ParserDebugView: View {
                 )
                 .frame(maxWidth: .infinity)
                 .frame(height: 260)
+            }
+
+            Section("Per-cell score confidence") {
+                ForEach(scan.scorecard.holes) { hole in
+                    scoreConfidenceRow(hole)
+                }
             }
 
             Section("Image") {
@@ -211,6 +290,61 @@ struct ParserDebugView: View {
         }
     }
 
+    /// One hole's score field with the numbers a threshold tweak needs: value, confidence, provenance, raw OCR.
+    private func scoreConfidenceRow(_ hole: ParsedHole) -> some View {
+        let field = hole.playerScore
+        let valueText = field.value.map(String.init) ?? "—"
+        let confText = String(format: "%.2f", field.confidence)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Hole \(hole.holeNumber)")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 64, alignment: .leading)
+                Text(valueText)
+                    .font(.body.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(field.requiresReview ? Color.orange : Color.primary)
+                Spacer(minLength: 8)
+                Text(confText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text(field.level.rawValue)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(confidenceBadgeBackground(field), in: Capsule())
+                    .foregroundStyle(field.requiresReview ? Color.orange : Color.secondary)
+            }
+            HStack(spacing: 8) {
+                Text(field.provenance.rawValue)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                if field.requiresReview {
+                    Text(field.value == nil ? "missing" : "needs review")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+            }
+            if let raw = field.rawText, !raw.isEmpty {
+                Text("raw: \"\(raw)\"")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
+            }
+        }
+        .listRowBackground(
+            field.requiresReview
+                ? Color.orange.opacity(0.10)
+                : Color(.secondarySystemGroupedBackground)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private func confidenceBadgeBackground(_ field: ParsedField<Int>) -> Color {
+        field.requiresReview
+            ? Color.orange.opacity(0.15)
+            : Color(.tertiarySystemFill)
+    }
+
     private func candidateBreakdown(_ candidate: ParserDebugReport.CourseCandidateSummary) -> String {
         String(
             format: "name %.2f · par %.2f/%d · hcp %.2f/%d · %@ %.2f/%d · evidence %.2f",
@@ -253,17 +387,46 @@ struct ParserDebugView: View {
                 errorMessage = "Could not open that image."
                 return
             }
-            let templates = (try? CourseRepository(context: modelContext).templatesForMatching())
-                ?? GeorgiaCourseCatalog.templates
-            scan = try await parser.scan(
-                image: image,
-                alreadyRectified: false,
-                templates: templates,
-                collectsDebugReport: true
-            )
+            try await runScan(image: image)
         } catch {
             errorMessage = error.localizedDescription
+            scan = nil
         }
+    }
+
+    private func loadFile(_ result: Result<[URL], Error>) async {
+        isWorking = true
+        errorMessage = nil
+        defer { isWorking = false }
+        do {
+            let urls = try result.get()
+            guard let url = urls.first else {
+                errorMessage = "No file selected."
+                return
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            guard let image = UIImage(data: data) else {
+                errorMessage = "Could not open that image file."
+                return
+            }
+            try await runScan(image: image)
+        } catch {
+            errorMessage = error.localizedDescription
+            scan = nil
+        }
+    }
+
+    private func runScan(image: UIImage) async throws {
+        let templates = (try? CourseRepository(context: modelContext).templatesForMatching())
+            ?? GeorgiaCourseCatalog.templates
+        scan = try await parser.scan(
+            image: image,
+            alreadyRectified: false,
+            templates: templates,
+            collectsDebugReport: true
+        )
     }
 
     /// Runs the synthetic Steel Canyon card through the engine with no camera involved.

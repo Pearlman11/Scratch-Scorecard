@@ -29,13 +29,119 @@ struct ScorecardGridView: View {
         ]
     }
 
+    private var holesNeedingReview: [Int] {
+        scorecard.holesNeedingReview
+    }
+
+    private var missingScoreCount: Int {
+        scorecard.holes.filter { $0.playerScore.value == nil && $0.playerScore.provenance != .userEdited }.count
+    }
+
+    private var lowConfidenceScoreCount: Int {
+        scorecard.holes.filter {
+            $0.playerScore.hasValue && $0.playerScore.requiresReview
+        }.count
+    }
+
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
+            if !holesNeedingReview.isEmpty {
+                attentionBanner
+            }
+            confidenceLegend
             ForEach(holeRanges.indices, id: \.self) { index in
                 let range = holeRanges[index]
                 nineHoleBlock(title: range.title, holes: range.holes)
             }
             totalsRow
+        }
+    }
+
+    /// What still needs eyes, before the golfer has to squint at the grid.
+    private var attentionBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(
+                attentionTitle,
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.orange)
+
+            Text("Holes \(holesNeedingReview.map(String.init).joined(separator: ", "))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(holesNeedingReview, id: \.self) { hole in
+                        Button {
+                            focusedHole = hole
+                        } label: {
+                            Text("\(hole)")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .frame(minWidth: 36, minHeight: 36)
+                                .background(attentionChipBackground(for: hole), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.orange.opacity(0.7), lineWidth: 1)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Jump to hole \(hole)")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.cardPadding)
+        .background(Color.orange.opacity(colorScheme == .dark ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
+    }
+
+    private var attentionTitle: String {
+        switch (missingScoreCount, lowConfidenceScoreCount) {
+        case (let missing, _) where missing > 0 && lowConfidenceScoreCount == 0:
+            return "\(missing) score\(missing == 1 ? "" : "s") missing"
+        case (_, let low) where missingScoreCount == 0 && low > 0:
+            return "\(low) score\(low == 1 ? "" : "s") hard to read"
+        default:
+            return "\(holesNeedingReview.count) scores need checking"
+        }
+    }
+
+    private func attentionChipBackground(for hole: Int) -> Color {
+        let field = scorecard.hole(hole)?.playerScore ?? .empty
+        if field.value == nil {
+            return Color.orange.opacity(colorScheme == .dark ? 0.28 : 0.18)
+        }
+        return Color.orange.opacity(colorScheme == .dark ? 0.18 : 0.10)
+    }
+
+    /// Colour and shape mean the same thing; both are shown so neither is load-bearing alone.
+    private var confidenceLegend: some View {
+        HStack(spacing: 14) {
+            legendItem(symbol: "circle.dashed", tint: .orange, title: "Missing")
+            legendItem(symbol: "exclamationmark.triangle.fill", tint: .orange, title: "Check")
+            legendItem(symbol: "circle.fill", tint: Theme.accent.opacity(0.65), title: "From total", dashed: true)
+            Spacer(minLength: 0)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Legend: dashed circle means missing, triangle means check, dashed green border means worked out from a written total")
+    }
+
+    private func legendItem(symbol: String, tint: Color, title: String, dashed: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if dashed {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .strokeBorder(tint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                    .frame(width: 12, height: 12)
+            } else {
+                Image(systemName: symbol)
+                    .foregroundStyle(tint)
+                    .font(.caption2)
+            }
+            Text(title)
         }
     }
 
@@ -148,7 +254,7 @@ struct ScorecardGridView: View {
         } else {
             Text("—")
                 .font(Theme.staticCellFont)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.orange.opacity(0.8))
                 .accessibilityLabel("not known")
         }
     }
@@ -165,21 +271,36 @@ struct ScorecardGridView: View {
     private func scoreCell(hole: Int) -> some View {
         let field = scorecard.hole(hole)?.playerScore ?? .empty
         let needsReview = field.requiresReview
+        let isMissing = needsReview && field.value == nil
         // A score the card's own arithmetic supplied rather than OCR reading the cell. Marked distinctly
         // from "needs review": it is reliable, but it was derived, and the golfer should be able to see
         // which numbers came from where without having to ask.
         let wasSolved = field.provenance == .solvedFromSubtotal
+        let isFocused = focusedHole == hole
 
         return ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(scoreCellFill(isMissing: isMissing, needsReview: needsReview, isFocused: isFocused))
+                .padding(2)
+
             if needsReview {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.orange, lineWidth: 1.5)
+                    .strokeBorder(Color.orange, lineWidth: isMissing ? 2 : 1.5)
                     .padding(2)
             } else if wasSolved {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(Theme.accent.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
                     .padding(2)
             }
+
+            // Empty cells need a visible placeholder; a blank TextField disappears into the grid.
+            if isMissing && !isFocused {
+                Image(systemName: "circle.dashed")
+                    .font(.caption)
+                    .foregroundStyle(.orange.opacity(0.85))
+                    .accessibilityHidden(true)
+            }
+
             TextField("", text: scoreBinding(hole: hole))
                 .focused($focusedHole, equals: hole)
                 .keyboardType(.numberPad)
@@ -187,17 +308,52 @@ struct ScorecardGridView: View {
                 .font(Theme.scoreFont)
                 .foregroundStyle(scoreTint(field))
                 .textFieldStyle(.plain)
+
+            if needsReview, let symbol = field.level.symbolName, field.hasValue {
+                VStack {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Image(systemName: symbol)
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.orange)
+                            .padding(3)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
         }
         .contentShape(Rectangle())
+        .onTapGesture { focusedHole = hole }
         .accessibilityElement()
         .accessibilityLabel("Hole \(hole) score")
         .accessibilityValue(accessibilityValue(for: field, wasSolved: wasSolved))
-        .accessibilityHint(needsReview ? "This score was hard to read. Double tap to correct it." : "Double tap to edit")
+        .accessibilityHint(needsReview
+            ? (isMissing
+                ? "This score was not read. Double tap to enter it."
+                : "This score was hard to read. Double tap to correct it.")
+            : "Double tap to edit")
+    }
+
+    private func scoreCellFill(isMissing: Bool, needsReview: Bool, isFocused: Bool) -> Color {
+        if isFocused {
+            return Theme.accent.opacity(colorScheme == .dark ? 0.22 : 0.12)
+        }
+        if isMissing {
+            return Color.orange.opacity(colorScheme == .dark ? 0.28 : 0.16)
+        }
+        if needsReview {
+            return Color.orange.opacity(colorScheme == .dark ? 0.16 : 0.08)
+        }
+        return .clear
     }
 
     private func accessibilityValue(for field: ParsedField<Int>, wasSolved: Bool) -> String {
         guard let value = field.value else { return "empty, \(field.level.accessibilityDescription)" }
-        return wasSolved ? "\(value), worked out from the total you wrote" : "\(value)"
+        if wasSolved { return "\(value), worked out from the total you wrote" }
+        if field.requiresReview { return "\(value), \(field.level.accessibilityDescription)" }
+        return "\(value)"
     }
 
     private func scoreTint(_ field: ParsedField<Int>) -> Color {
