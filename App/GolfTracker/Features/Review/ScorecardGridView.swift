@@ -252,9 +252,11 @@ struct ScorecardGridView: View {
                 )
                 .accessibilityLabel(staticAccessibilityLabel(field: field, value: value))
         } else {
+            // Neutral dash — blank yardage/par/HCP is normal until a course or tee is chosen,
+            // and must not reuse the score-warning orange.
             Text("—")
                 .font(Theme.staticCellFont)
-                .foregroundStyle(.orange.opacity(0.8))
+                .foregroundStyle(.tertiary)
                 .accessibilityLabel("not known")
         }
     }

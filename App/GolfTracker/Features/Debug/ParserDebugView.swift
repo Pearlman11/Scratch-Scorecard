@@ -395,15 +395,23 @@ struct ParserDebugView: View {
     }
 
     private func loadFile(_ result: Result<[URL], Error>) async {
+        // Dismissal is reported as a failure (or an empty success). Keep any loaded scan intact —
+        // cancelling the picker must not wipe the inspection mid-tune.
+        switch result {
+        case .failure(let error) where isCancellation(error):
+            return
+        case .success(let urls) where urls.isEmpty:
+            return
+        case .failure, .success:
+            break
+        }
+
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }
         do {
             let urls = try result.get()
-            guard let url = urls.first else {
-                errorMessage = "No file selected."
-                return
-            }
+            guard let url = urls.first else { return }
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
@@ -413,9 +421,20 @@ struct ParserDebugView: View {
             }
             try await runScan(image: image)
         } catch {
+            // Keep any already-loaded scan so a bad re-import does not dump the golfer back to empty.
             errorMessage = error.localizedDescription
-            scan = nil
         }
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain, nsError.code == NSUserCancelledError {
+            return true
+        }
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            return true
+        }
+        return false
     }
 
     private func runScan(image: UIImage) async throws {
