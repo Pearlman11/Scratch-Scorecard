@@ -237,7 +237,9 @@ public struct CourseTemplate: Codable, Hashable, Sendable, Identifiable {
     /// How complete the hole-level catalog entry is for UI badges (map, picker, detail).
     ///
     /// Completeness is about *presence* of printed layout data (par / HCP / yardages), not about whether
-    /// player scores exist — templates never hold scores.
+    /// player scores exist — templates never hold scores. One complete tee is not enough for `.complete`
+    /// when other tee rows on file still have nils — the map badge must not say "Full card" while
+    /// gap-fill can still teach remaining yardages.
     public var holeDataCompleteness: HoleDataCompleteness {
         guard isHoleCountKnown else { return .none }
 
@@ -247,9 +249,11 @@ public struct CourseTemplate: Codable, Hashable, Sendable, Identifiable {
         let hasAnyTeeYardage = teeSets.contains { tee in
             tee.yardages.contains(where: { $0 != nil })
         }
-        let hasCompleteTee = teeSets.contains(where: \.hasCompleteYardages)
+        // Every tee on file must be fully known — a single complete tee with siblings still missing
+        // yardages is `.partial`, so gap-fill and the badge stay honest.
+        let allTeesComplete = !teeSets.isEmpty && teeSets.allSatisfy(\.hasCompleteYardages)
 
-        if parsComplete && handicapsComplete && hasCompleteTee {
+        if parsComplete && handicapsComplete && allTeesComplete {
             return .complete
         }
         if parsComplete || handicapsComplete || hasAnyTeeYardage {
@@ -270,7 +274,7 @@ public enum HoleDataCompleteness: String, Codable, Sendable, CaseIterable, Compa
     case none
     /// Some printed layout values are known; gaps remain.
     case partial
-    /// Pars, stroke indices and at least one complete tee yardage row are all present.
+    /// Pars, stroke indices and every tee yardage row on file are all present.
     case complete
 
     private var rank: Int {

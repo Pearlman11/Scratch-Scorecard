@@ -127,6 +127,34 @@ final class CourseCatalogSearchTests: XCTestCase {
         XCTAssertEqual(apostrophe.first?.template.id, "ga-bears-best")
     }
 
+    func testStateIsNotASearchableField() {
+        for template in catalog {
+            let fields = CourseCatalogSearch.searchableFields(for: template)
+            XCTAssertFalse(
+                fields.contains { TextNormalizer.normalizeName($0) == "ga" },
+                "State must not be searchable — every Georgia seed is GA"
+            )
+            XCTAssertEqual(template.identity.state, "GA")
+        }
+    }
+
+    func testShortStateFragmentsDoNotReturnTheEntireCatalog() {
+        for query in ["g", "a", "ga", "GA"] {
+            let filtered = CourseCatalogSearch.filter(query: query, in: catalog)
+            XCTAssertLessThan(
+                filtered.count,
+                catalog.count,
+                "Query \(query) must not match every course via identity.state"
+            )
+            let searched = CourseCatalogSearch.search(query: query, in: catalog, minimumScore: 0.45)
+            XCTAssertLessThan(
+                searched.count,
+                catalog.count,
+                "Ranked search for \(query) must not surface the whole catalog"
+            )
+        }
+    }
+
     func testPartialCompletenessIsBetweenNoneAndComplete() throws {
         let seed = try XCTUnwrap(GeorgiaCourseCatalog.template(withID: "ga-heritage-golf-links"))
         let partial = CourseTemplate(

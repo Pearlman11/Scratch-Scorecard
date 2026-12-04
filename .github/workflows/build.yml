@@ -12,9 +12,9 @@ name: Build
 
 on:
   push:
-    branches: ["**"]
-    paths-ignore: ["**/*.md"]
+  pull_request:
   workflow_dispatch:
+
 
 concurrency:
   # A newer push makes an in-flight run obsolete; cancelling it saves runner minutes.

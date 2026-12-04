@@ -103,11 +103,13 @@ public enum CourseCatalogSearch {
     // MARK: - Internals
 
     /// Every string a golfer might type when hunting for a course.
+    ///
+    /// Name, aliases, layout, and city only — not `identity.state`. Every Georgia seed is `GA`, so short
+    /// queries like `g` / `a` / `ga` would otherwise match the entire catalog.
     static func searchableFields(for template: CourseTemplate) -> [String] {
         var fields = template.identity.matchableNames
         fields.append(template.identity.displayName)
         fields.append(template.identity.city)
-        fields.append(template.identity.state)
         if let layout = template.identity.layoutName {
             fields.append(layout)
         }
