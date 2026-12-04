@@ -40,6 +40,13 @@ final class ScorecardReviewModel {
         self.remoteSettings = remoteSettings
         // A scorecard is almost always scanned the day it was played, and the golfer can change it.
         self.datePlayed = Date()
+        // If identity is already known and the catalog cannot restore static data, offer fill by default.
+        if let id = scan.scorecard.candidateCourse?.id,
+           let template = templates.first(where: { $0.id == id }),
+           !template.mayRestoreStaticData,
+           LearnedTemplateBuilder.canBuildTemplate(from: scan.scorecard) {
+            self.shouldSaveLearnedTemplate = true
+        }
     }
 
     func attach(modelContext: ModelContext) {
@@ -87,11 +94,28 @@ final class ScorecardReviewModel {
     }
 
     /// Whether this scan could teach the app a course whose template is still incomplete.
+    ///
+    /// Only offered when the catalog entry cannot already restore static data. Otherwise the re-parse would
+    /// replace the card's OCR rows with template values (provenance `.verifiedCourseTemplate`), and those
+    /// must not be re-promoted into the catalog.
     var canOfferTemplateLearning: Bool {
         guard let id = scorecard.candidateCourse?.id,
               let template = templates.first(where: { $0.id == id }) else { return false }
         guard !template.mayRestoreStaticData else { return false }
         return LearnedTemplateBuilder.canBuildTemplate(from: scorecard)
+    }
+
+    /// Explains which printed rows would be saved into the catalog — never scores.
+    var catalogFillDescription: String {
+        LearnedTemplateBuilder.catalogFillSummary(from: scorecard)
+            ?? "Saves the printed layout (par, handicap, yardages) so later scans can fill missing cells. Player scores are never stored."
+    }
+
+    /// Selected course's catalog completeness for the identity card.
+    var selectedCourseHoleDataCompleteness: HoleDataCompleteness {
+        guard let id = scorecard.candidateCourse?.id,
+              let template = templates.first(where: { $0.id == id }) else { return .none }
+        return template.holeDataCompleteness
     }
 
     // MARK: - Corrections
@@ -103,6 +127,10 @@ final class ScorecardReviewModel {
     /// sets, and the confidence re-evaluated. Patching would leave the old course's yardages in place.
     func selectCourse(_ template: CourseTemplate) async {
         await reparse(forcedTemplateID: template.id, forcedTeeName: nil)
+        // After the golfer confirms identity, default to filling the catalog when this card can teach it.
+        if canOfferTemplateLearning {
+            shouldSaveLearnedTemplate = true
+        }
     }
 
     /// Re-parses with the golfer's chosen tee, refreshing every yardage from the template.
@@ -149,6 +177,9 @@ final class ScorecardReviewModel {
             updated.setScore(value, forHole: hole)
         }
         scorecard = updated
+        if canOfferTemplateLearning {
+            shouldSaveLearnedTemplate = true
+        }
     }
 
     /// Player IDs are regenerated on each parse, so a re-parse re-identifies the golfer's row by position.

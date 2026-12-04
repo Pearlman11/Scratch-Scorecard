@@ -168,7 +168,7 @@ struct ScorecardReviewView: View {
                 editableRow(
                     title: "Course",
                     value: viewModel.courseDisplayName,
-                    detail: viewModel.courseConfidenceDescription,
+                    detail: courseDetailLine,
                     needsAttention: viewModel.scorecard.candidateCourse == nil || viewModel.scorecard.courseConfidence < 0.72
                 )
             }
@@ -360,16 +360,33 @@ struct ScorecardReviewView: View {
             if viewModel.canOfferTemplateLearning {
                 Toggle(isOn: $viewModel.shouldSaveLearnedTemplate) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Remember this course's card")
+                        Text("Fill catalog from this card")
                             .font(.subheadline)
-                        Text("Saves the printed par, HCP and yardages so the next scan here is more accurate.")
+                        Text(viewModel.catalogFillDescription)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.top, 4)
+                .accessibilityHint("Saves printed course data only. Player scores are never written to the catalog.")
             }
         }
+    }
+
+    private var courseDetailLine: String? {
+        var parts: [String] = []
+        if let confidence = viewModel.courseConfidenceDescription {
+            parts.append(confidence)
+        }
+        if viewModel.scorecard.candidateCourse != nil {
+            let completeness = viewModel.selectedCourseHoleDataCompleteness
+            if completeness != .complete {
+                parts.append(completeness.badgeTitle)
+            } else {
+                parts.append(HoleDataCompleteness.complete.badgeTitle)
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func save(force: Bool) async {

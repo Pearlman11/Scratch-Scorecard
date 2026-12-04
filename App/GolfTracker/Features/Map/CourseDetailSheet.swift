@@ -10,11 +10,17 @@ import ScorecardKit
 struct CourseDetailSheet: View {
 
     @Bindable var course: Course
+    /// Seed or learned template for this pin; drives the hole-data badge.
+    var template: CourseTemplate?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var showingScratchConfirmation = false
     @State private var errorMessage: String?
+
+    private var holeDataCompleteness: HoleDataCompleteness {
+        template?.holeDataCompleteness ?? .none
+    }
 
     var body: some View {
         NavigationStack {
@@ -70,6 +76,7 @@ struct CourseDetailSheet: View {
                 Text(course.city + ", GA")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                holeDataStatusRow
             }
 
             ScratchRevealView {
@@ -135,6 +142,11 @@ struct CourseDetailSheet: View {
                 .accessibilityElement(children: .combine)
             }
 
+            Section("Printed card") {
+                holeDataStatusRow
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             if course.rounds.isEmpty {
                 Section {
                     Text("Scratched off the map, but no scorecard saved here yet.")
@@ -166,6 +178,53 @@ struct CourseDetailSheet: View {
             summary += " · best \(best)"
         }
         return summary
+    }
+
+    @ViewBuilder
+    private var holeDataStatusRow: some View {
+        switch holeDataCompleteness {
+        case .complete:
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Full card on file")
+                        .font(.subheadline.weight(.medium))
+                    if let par = template?.totalPar {
+                        Text("Par \(par) · \(template?.teeSets.count ?? 0) tee set\((template?.teeSets.count ?? 0) == 1 ? "" : "s")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } icon: {
+                Image(systemName: HoleDataCompleteness.complete.symbolName)
+                    .foregroundStyle(Theme.accent)
+            }
+        case .partial:
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Partial card on file")
+                        .font(.subheadline.weight(.medium))
+                    Text("Scan again to fill missing pars, handicaps or yardages.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: HoleDataCompleteness.partial.symbolName)
+                    .foregroundStyle(.secondary)
+            }
+        case .none:
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Identity only")
+                        .font(.subheadline.weight(.medium))
+                    Text("Scan a scorecard and confirm it to save the printed layout here.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: HoleDataCompleteness.none.symbolName)
+                    .foregroundStyle(.tertiary)
+            }
+        }
     }
 
     // MARK: - Actions

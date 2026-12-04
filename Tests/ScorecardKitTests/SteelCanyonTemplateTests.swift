@@ -128,6 +128,8 @@ final class SteelCanyonTemplateTests: XCTestCase {
         XCTAssertEqual(template.verification, .verified)
         XCTAssertTrue(template.hasUsableHoleData)
         XCTAssertTrue(template.mayRestoreStaticData)
+        XCTAssertTrue(template.hasCompleteHoleData)
+        XCTAssertEqual(template.holeDataCompleteness, .complete)
         XCTAssertEqual(template.identity.state, "GA")
         XCTAssertEqual(template.identity.city, "Sandy Springs")
     }

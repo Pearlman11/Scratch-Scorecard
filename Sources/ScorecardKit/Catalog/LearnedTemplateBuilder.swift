@@ -37,6 +37,35 @@ public enum LearnedTemplateBuilder {
         return scorecard.holes.allSatisfy { $0.par.hasValue && isPromotable($0.par) }
     }
 
+    /// What static fields on this card are eligible to fill the catalog — never player scores.
+    ///
+    /// Used by the review screen to explain the "save printed layout" offer without inventing numbers.
+    public static func catalogFillSummary(from scorecard: ParsedScorecard) -> String? {
+        guard canBuildTemplate(from: scorecard) else { return nil }
+
+        var parts: [String] = ["pars"]
+        let promotableHandicaps = scorecard.holes.filter { isPromotable($0.handicapIndex) }.count
+        if promotableHandicaps > 0 {
+            parts.append("handicaps")
+        }
+        let promotableYardages = scorecard.holes.filter { isPromotable($0.yardage) }.count
+        if promotableYardages > 0 {
+            let tee = scorecard.candidateTee.map { "\($0) yardages" } ?? "yardages"
+            parts.append(tee)
+        }
+
+        guard parts.count > 1 else {
+            return "Saves the printed par row so later scans of this course can fill missing cells."
+        }
+        let joined: String
+        if parts.count == 2 {
+            joined = "\(parts[0]) and \(parts[1])"
+        } else {
+            joined = parts.dropLast().joined(separator: ", ") + ", and \(parts.last!)"
+        }
+        return "Saves the printed \(joined) from this card into the catalog. Player scores are never stored."
+    }
+
     /// Builds a `.userConfirmed` template from a reviewed card.
     ///
     /// - Parameters:
