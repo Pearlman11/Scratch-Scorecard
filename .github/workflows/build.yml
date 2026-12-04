@@ -1,4 +1,5 @@
 name: Build
+# ci-kick: retrigger
 
 # Two jobs, deliberately ordered cheapest-first.
 #
