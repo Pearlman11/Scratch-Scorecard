@@ -244,14 +244,18 @@ final class LearnedTemplateAndRemoteTests: XCTestCase {
             improving: GeorgiaCourseCatalog.template(withID: "ga-wolf-creek")
         )
         let merged = GeorgiaCourseCatalog.templates.map { $0.id == "ga-wolf-creek" ? learned : $0 }
-        XCTAssertEqual(merged.first { $0.id == "ga-wolf-creek" }?.holeDataCompleteness, .complete)
+        XCTAssertEqual(
+            merged.first { $0.id == "ga-wolf-creek" }?.holeDataCompleteness,
+            HoleDataCompleteness.complete
+        )
         XCTAssertEqual(
             CourseCatalogSearch.coursesWithCompleteHoleData(in: merged).map(\.id).sorted(),
             ["ga-steel-canyon", "ga-wolf-creek"]
         )
+        // Qualify `.none` — optional context would otherwise bind Optional.none.
         XCTAssertEqual(
             merged.first { $0.id == "ga-bobby-jones" }?.holeDataCompleteness,
-            .none,
+            HoleDataCompleteness.none,
             "Unrelated identity-only seeds must stay untouched"
         )
     }

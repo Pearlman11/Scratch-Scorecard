@@ -223,11 +223,15 @@ public enum LearnedTemplateBuilder {
     /// Fills only the static fields `existing` still lacks, using a pre-reparse OCR snapshot.
     ///
     /// Known catalog values win hole-by-hole. Player scores are never read from the snapshot (it does not
-    /// carry them). Throws `noGapsToFill` when the snapshot has nothing the catalog is missing.
+    /// carry them). Throws `noGapsToFill` when the catalog is already complete or the snapshot has
+    /// nothing missing (a new tee name alone must not rewrite a full card).
     public static func fillGaps(
         in existing: CourseTemplate,
         from snapshot: PromotableStaticSnapshot
     ) throws -> CourseTemplate {
+        guard existing.holeDataCompleteness != .complete else {
+            throw BuildFailure.noGapsToFill
+        }
         let plan = gapFillPlan(existing: existing, snapshot: snapshot)
         guard !plan.isEmpty else { throw BuildFailure.noGapsToFill }
 
