@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Generates GolfTracker.xcodeproj from project.yml, installing XcodeGen if it is missing.
 #
-# The Xcode project is not committed: it is derived entirely from the file tree plus project.yml, so it
-# cannot drift from the files on disk, and adding a file never causes a merge conflict in a
-# three-thousand-line pbxproj.
+# Generate, don't commit: GolfTracker.xcodeproj is gitignored. It is derived entirely from the file tree
+# plus project.yml, so it cannot drift from the files on disk, and adding a file never causes a merge
+# conflict in a three-thousand-line pbxproj. CI regenerates the project on every app build.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -18,7 +18,7 @@ struct GolfTrackerApp: App {
                 configurations: ModelConfiguration(isStoredInMemoryOnly: false)
             )
         } catch {
-            fatalError("Could not open the Golf Tracker database: \(error)")
+            fatalError("Could not open the Scratch Scorecard database: \(error)")
         }
     }
 

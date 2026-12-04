@@ -60,6 +60,7 @@ if [ "$KIT_ONLY" = "--kit" ]; then
 fi
 
 banner "Stage 3/3 — building the iOS app"
+# GolfTracker.xcodeproj is gitignored; always regenerate before xcodebuild (same as CI).
 ./Scripts/generate-project.sh >/dev/null || { echo "Could not generate the Xcode project."; exit 1; }
 
 set -o pipefail
