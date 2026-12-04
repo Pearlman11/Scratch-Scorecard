@@ -205,17 +205,43 @@ final class ScorecardReviewModel {
         var isRunning: Bool { self == .running }
     }
 
-    /// Whether to offer the AI read at all.
+    /// Local Vision left gaps the golfer would otherwise fill by hand.
     ///
-    /// Offered only when a proxy is configured *and* there is something to gain. On a card the local parser
-    /// read cleanly there is nothing for a remote model to add, and sending the photo off the phone for no
-    /// benefit is not a neutral act.
+    /// This is the product signal for surfacing the optional AI path — not whether a proxy happens to be
+    /// configured yet. A sparse card should still *name* the second opinion so setup is discoverable;
+    /// nothing is sent until a proxy is configured and the golfer taps through consent.
+    var localVisionIsSparse: Bool {
+        scorecard.detectedPlayers.isEmpty
+            || scorecard.holes.contains { $0.playerScore.requiresReview }
+            || scorecard.quality == .needsManualEntry
+            || scorecard.quality == .failed
+    }
+
+    /// Whether a live “Read with AI” action can run right now.
+    ///
+    /// Requires a configured proxy *and* something to gain. On a card the local parser read cleanly there
+    /// is nothing for a remote model to add, and sending the photo off the phone for no benefit is not a
+    /// neutral act.
     var canOfferRemoteParse: Bool {
         guard remoteSettings.isConfigured else { return false }
         if case .running = remotePhase { return false }
         if case .finished = remotePhase { return false }
-        return scorecard.holes.contains { $0.playerScore.requiresReview } || scorecard.detectedPlayers.isEmpty
+        return localVisionIsSparse
     }
+
+    /// Whether the review screen should show the AI card at all.
+    ///
+    /// Shown whenever Vision is sparse (so the path is discoverable before setup), whenever a run is in
+    /// flight or finished, or when a configured proxy can act. Never invents scores — the card only offers
+    /// a second read or points at Settings.
+    var shouldShowRemoteParseCard: Bool {
+        if remotePhase != .idle { return true }
+        if canOfferRemoteParse { return true }
+        return localVisionIsSparse
+    }
+
+    /// Whether Settings still needs an HTTPS proxy before a read can run.
+    var remoteParseNeedsSetup: Bool { !remoteSettings.isConfigured }
 
     /// The case for pressing the button, in the words of what is actually wrong with this parse.
     var remoteParseRationale: String {
@@ -223,6 +249,9 @@ final class ScorecardReviewModel {
             return "No handwriting was recognised on this card. An AI read can usually pick out the pencil that on-device recognition misses."
         }
         let unread = scorecard.holes.filter { $0.playerScore.requiresReview }.count
+        if unread == 0 {
+            return "On-device reading struggled with this card. An AI read can have another go at the handwriting."
+        }
         return "\(unread) score\(unread == 1 ? " is" : "s are") missing or unclear. An AI read can have another go at them."
     }
 

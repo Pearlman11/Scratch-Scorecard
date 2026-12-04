@@ -191,6 +191,22 @@ struct ScanView: View {
             tip("Even light beats bright light — avoid glare on glossy cards.")
             tip("Include the hole numbers and the OUT / IN columns.")
             tip("Anything the app can't read clearly is left blank for you to fill in, never guessed.")
+
+            #if DEBUG
+            Divider().padding(.vertical, 4)
+            Button {
+                showingDebugInspector = true
+            } label: {
+                Label("Open parser inspector", systemImage: "ladybug")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: Theme.minimumTapTarget)
+            }
+            .buttonStyle(.bordered)
+            Text("Debug builds only. Import a photo and inspect per-cell confidence while tuning.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.cardPadding)

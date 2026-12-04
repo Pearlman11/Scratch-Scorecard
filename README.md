@@ -309,12 +309,13 @@ outright.
 
 ## Developer tooling
 
-Debug builds get a parser inspector (ladybug icon on the Scan tab, compiled out of release). Import any
-scorecard photo and inspect: the original and processed images; OCR boxes tinted by confidence; detected
-row bands labelled with their assigned role; column boundaries, with interpolated columns dashed; the full
-course-candidate breakdown per signal; every extracted sequence; and the final structured result with its
-warnings. A "Run the Steel Canyon fixture" button exercises the whole engine synthetically, which confirms
-the pipeline is healthy before a real photo gets blamed for a bad parse.
+Debug builds get a parser inspector (ladybug toolbar control and an “Open parser inspector” button on the
+Scan tab; compiled out of release). Import from Photos or a file, then inspect: the original and processed
+images; OCR boxes tinted by confidence; per-cell score confidence with provenance and raw OCR text;
+detected row bands labelled with their assigned role; column boundaries, with interpolated columns dashed;
+the full course-candidate breakdown per signal; every extracted sequence; and the final structured result
+with its warnings. A "Run the Steel Canyon fixture" button exercises the whole engine synthetically, which
+confirms the pipeline is healthy before a real photo gets blamed for a bad parse.
 
 ---
 
