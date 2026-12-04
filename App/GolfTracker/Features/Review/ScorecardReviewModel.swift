@@ -28,6 +28,8 @@ final class ScorecardReviewModel {
     private let scan: ScorecardScanResult
     private let remoteSettings: RemoteParserSettings
     private var modelContext: ModelContext?
+    /// OCR static rows captured before a template-restoring re-parse, for partial-catalog gap-fill.
+    private var staticSnapshotBeforeTemplateApply: LearnedTemplateBuilder.PromotableStaticSnapshot?
 
     init(
         scan: ScorecardScanResult,
@@ -40,11 +42,11 @@ final class ScorecardReviewModel {
         self.remoteSettings = remoteSettings
         // A scorecard is almost always scanned the day it was played, and the golfer can change it.
         self.datePlayed = Date()
-        // If identity is already known and the catalog cannot restore static data, offer fill by default.
-        if let id = scan.scorecard.candidateCourse?.id,
-           let template = templates.first(where: { $0.id == id }),
-           !template.mayRestoreStaticData,
-           LearnedTemplateBuilder.canBuildTemplate(from: scan.scorecard) {
+        // Capture promotable OCR up front so a later course pick that restores a partial template
+        // can still gap-fill from what the card printed.
+        self.staticSnapshotBeforeTemplateApply =
+            .capturingPromotable(from: scan.scorecard)
+        if Self.shouldDefaultTemplateLearning(scorecard: scan.scorecard, templates: templates) {
             self.shouldSaveLearnedTemplate = true
         }
     }
@@ -95,19 +97,31 @@ final class ScorecardReviewModel {
 
     /// Whether this scan could teach the app a course whose template is still incomplete.
     ///
-    /// Only offered when the catalog entry cannot already restore static data. Otherwise the re-parse would
-    /// replace the card's OCR rows with template values (provenance `.verifiedCourseTemplate`), and those
-    /// must not be re-promoted into the catalog.
+    /// Identity-only courses use a full promote of OCR/userEdited static rows. Partial catalog entries
+    /// that already `mayRestoreStaticData` use gap-fill from surviving OCR and/or the pre-reparse
+    /// snapshot so template provenance cannot launder values — and known catalog fields stay put.
     var canOfferTemplateLearning: Bool {
-        guard let id = scorecard.candidateCourse?.id,
-              let template = templates.first(where: { $0.id == id }) else { return false }
-        guard !template.mayRestoreStaticData else { return false }
-        return LearnedTemplateBuilder.canBuildTemplate(from: scorecard)
+        Self.canOfferTemplateLearning(
+            scorecard: scorecard,
+            templates: templates,
+            snapshot: staticSnapshotBeforeTemplateApply
+        )
     }
 
     /// Explains which printed rows would be saved into the catalog — never scores.
     var catalogFillDescription: String {
-        LearnedTemplateBuilder.catalogFillSummary(from: scorecard)
+        if let id = scorecard.candidateCourse?.id,
+           let template = templates.first(where: { $0.id == id }),
+           template.mayRestoreStaticData {
+            if let summary = LearnedTemplateBuilder.gapFillSummary(existing: template, from: scorecard) {
+                return summary
+            }
+            if let snapshot = staticSnapshotBeforeTemplateApply,
+               let summary = LearnedTemplateBuilder.gapFillSummary(existing: template, from: snapshot) {
+                return summary
+            }
+        }
+        return LearnedTemplateBuilder.catalogFillSummary(from: scorecard)
             ?? "Saves the printed layout (par, handicap, yardages) so later scans can fill missing cells. Player scores are never stored."
     }
 
@@ -126,11 +140,12 @@ final class ScorecardReviewModel {
     /// new course's template has to be applied to every static field, the tee re-resolved against its tee
     /// sets, and the confidence re-evaluated. Patching would leave the old course's yardages in place.
     func selectCourse(_ template: CourseTemplate) async {
+        // Snapshot before re-parse: a partial template will replace OCR static rows with
+        // `.verifiedCourseTemplate`, which must not be re-promoted — gap-fill reads this snapshot instead.
+        staticSnapshotBeforeTemplateApply = .capturingPromotable(from: scorecard)
         await reparse(forcedTemplateID: template.id, forcedTeeName: nil)
-        // After the golfer confirms identity, default to filling the catalog when this card can teach it.
-        if canOfferTemplateLearning {
-            shouldSaveLearnedTemplate = true
-        }
+        // After the golfer confirms identity, default to filling / gap-filling when this card can teach it.
+        shouldSaveLearnedTemplate = canOfferTemplateLearning
     }
 
     /// Re-parses with the golfer's chosen tee, refreshing every yardage from the template.
@@ -179,6 +194,8 @@ final class ScorecardReviewModel {
         scorecard = updated
         if canOfferTemplateLearning {
             shouldSaveLearnedTemplate = true
+        } else {
+            shouldSaveLearnedTemplate = false
         }
     }
 
@@ -354,9 +371,8 @@ final class ScorecardReviewModel {
             )
 
             if shouldSaveLearnedTemplate, canOfferTemplateLearning {
-                let existing = templates.first { $0.id == identity.id }
                 // A failure to learn the template must not lose the round the golfer just saved.
-                if let learned = try? LearnedTemplateBuilder.build(from: scorecard, improving: existing) {
+                if let learned = buildLearnedTemplate(for: identity.id) {
                     try? courseRepository.saveLearnedTemplate(learned)
                 }
             }
@@ -366,5 +382,50 @@ final class ScorecardReviewModel {
             showingSaveError = true
             return false
         }
+    }
+
+    /// Builds either a fresh learned template or a gap-fill against a partial catalog entry.
+    private func buildLearnedTemplate(for catalogID: String) -> CourseTemplate? {
+        let existing = templates.first { $0.id == catalogID }
+        if let existing, existing.mayRestoreStaticData {
+            if LearnedTemplateBuilder.canFillGaps(in: existing, from: scorecard) {
+                return try? LearnedTemplateBuilder.fillGaps(in: existing, from: scorecard)
+            }
+            if let snapshot = staticSnapshotBeforeTemplateApply,
+               LearnedTemplateBuilder.canFillGaps(in: existing, from: snapshot) {
+                return try? LearnedTemplateBuilder.fillGaps(in: existing, from: snapshot)
+            }
+            return nil
+        }
+        return try? LearnedTemplateBuilder.build(from: scorecard, improving: existing)
+    }
+
+    private static func shouldDefaultTemplateLearning(
+        scorecard: ParsedScorecard,
+        templates: [CourseTemplate]
+    ) -> Bool {
+        canOfferTemplateLearning(scorecard: scorecard, templates: templates, snapshot: .capturingPromotable(from: scorecard))
+    }
+
+    private static func canOfferTemplateLearning(
+        scorecard: ParsedScorecard,
+        templates: [CourseTemplate],
+        snapshot: LearnedTemplateBuilder.PromotableStaticSnapshot?
+    ) -> Bool {
+        guard let id = scorecard.candidateCourse?.id,
+              let template = templates.first(where: { $0.id == id }) else { return false }
+
+        if !template.mayRestoreStaticData {
+            return LearnedTemplateBuilder.canBuildTemplate(from: scorecard)
+        }
+
+        guard template.holeDataCompleteness != .complete else { return false }
+        if LearnedTemplateBuilder.canFillGaps(in: template, from: scorecard) {
+            return true
+        }
+        if let snapshot {
+            return LearnedTemplateBuilder.canFillGaps(in: template, from: snapshot)
+        }
+        return false
     }
 }

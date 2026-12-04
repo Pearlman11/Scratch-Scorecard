@@ -14,7 +14,16 @@ final class CourseCatalogSearchTests: XCTestCase {
     func testFilterFindsCoursesByCity() {
         let atlanta = CourseCatalogSearch.filter(query: "Atlanta", in: catalog)
         XCTAssertFalse(atlanta.isEmpty)
-        XCTAssertTrue(atlanta.allSatisfy { $0.identity.city == "Atlanta" })
+        // Every Atlanta-city seed must appear…
+        let atlantaCityIDs = Set(catalog.filter { $0.identity.city == "Atlanta" }.map(\.id))
+        XCTAssertTrue(atlantaCityIDs.isSubset(of: Set(atlanta.map(\.id))))
+        // …and name hits are valid too (Bear's Best Atlanta is in Suwanee).
+        XCTAssertTrue(atlanta.contains { $0.id == "ga-bears-best" })
+        XCTAssertTrue(atlanta.allSatisfy { template in
+            CourseCatalogSearch.searchableFields(for: template).contains {
+                TextNormalizer.normalizeName($0).contains("atlanta")
+            }
+        })
     }
 
     func testSearchFindsAliasAndLayoutNames() {
@@ -79,8 +88,63 @@ final class CourseCatalogSearchTests: XCTestCase {
         parsed.appliedTemplateID = "ga-wolf-creek"
 
         let summary = try XCTUnwrap(LearnedTemplateBuilder.catalogFillSummary(from: parsed))
-        XCTAssertTrue(summary.lowercased().contains("par"))
-        XCTAssertTrue(summary.lowercased().contains("yard"))
-        XCTAssertFalse(summary.lowercased().contains("score"))
+        let lower = summary.lowercased()
+        XCTAssertTrue(lower.contains("par"))
+        XCTAssertTrue(lower.contains("yard"))
+        // "Player scores are never stored" is the required refusal — scores must not be a fill category.
+        XCTAssertTrue(lower.contains("player scores are never stored"))
+        XCTAssertFalse(lower.contains("saves the printed") && lower.contains("scores and"))
+        XCTAssertFalse(lower.hasPrefix("saves the printed scores"))
+    }
+
+    func testMultiLayoutFacilitySearchRanksTheRequestedLayoutFirst() {
+        let stonemont = CourseCatalogSearch.search(query: "Stone Mountain Stonemont", in: catalog)
+        XCTAssertEqual(stonemont.first?.template.id, "ga-stone-mountain-stonemont")
+
+        let lakemont = CourseCatalogSearch.search(query: "Lakemont", in: catalog)
+        XCTAssertEqual(lakemont.first?.template.id, "ga-stone-mountain-lakemont")
+
+        let facility = CourseCatalogSearch.filter(query: "Stone Mountain", in: catalog)
+        XCTAssertEqual(Set(facility.map(\.id)).count, 2)
+        XCTAssertTrue(facility.allSatisfy { $0.identity.facilityName == "Stone Mountain Golf Club" })
+    }
+
+    func testChateauElanLayoutsAreIndependentlySearchable() {
+        let woodlands = CourseCatalogSearch.search(query: "Woodlands", in: catalog)
+        XCTAssertEqual(woodlands.first?.template.identity.facilityName, "Chateau Elan Golf Club")
+        XCTAssertNotNil(woodlands.first?.template.identity.layoutName)
+
+        let chateau = CourseCatalogSearch.filter(query: "Chateau Elan", in: catalog)
+        XCTAssertGreaterThanOrEqual(chateau.count, 2)
+        XCTAssertEqual(Set(chateau.map(\.id)).count, chateau.count)
+    }
+
+    func testPunctuationInsensitiveNameMatch() {
+        let bears = CourseCatalogSearch.search(query: "bears best", in: catalog)
+        XCTAssertEqual(bears.first?.template.id, "ga-bears-best")
+
+        let apostrophe = CourseCatalogSearch.search(query: "Bear's Best", in: catalog)
+        XCTAssertEqual(apostrophe.first?.template.id, "ga-bears-best")
+    }
+
+    func testPartialCompletenessIsBetweenNoneAndComplete() throws {
+        let seed = try XCTUnwrap(GeorgiaCourseCatalog.template(withID: "ga-heritage-golf-links"))
+        let partial = CourseTemplate(
+            identity: seed.identity,
+            holeCount: 18,
+            pars: Array(repeating: Optional(4), count: 18),
+            handicapIndices: [],
+            teeSets: [],
+            verification: .partial
+        )
+        XCTAssertEqual(partial.holeDataCompleteness, .partial)
+        XCTAssertFalse(partial.hasCompleteHoleData)
+        XCTAssertGreaterThan(partial.holeDataCompleteness, HoleDataCompleteness.none)
+        XCTAssertLessThan(partial.holeDataCompleteness, HoleDataCompleteness.complete)
+
+        let grouped = CourseCatalogSearch.groupedByHoleDataCompleteness([SteelCanyonTemplate.template, partial, seed])
+        XCTAssertEqual(grouped[.complete]?.count, 1)
+        XCTAssertEqual(grouped[.partial]?.count, 1)
+        XCTAssertEqual(grouped[.none]?.count, 1)
     }
 }
