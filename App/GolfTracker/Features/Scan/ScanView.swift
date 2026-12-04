@@ -84,7 +84,7 @@ struct ScanView: View {
                 }
                 Button("Not now", role: .cancel) {}
             } message: {
-                Text("Golf Tracker needs the camera to photograph a scorecard. You can still import a photo from your library.")
+                Text("Scratch Scorecard needs the camera to photograph a scorecard. You can still import a photo from your library.")
             }
             .onChange(of: viewModel.photoSelection) { _, newValue in
                 Task { await viewModel.handlePickedPhoto(newValue) }
@@ -115,7 +115,7 @@ struct ScanView: View {
                 .foregroundStyle(Theme.accent)
             Text("Scan a scorecard")
                 .font(.title2.bold())
-            Text("Photograph your card and Golf Tracker will build the digital version, filling in par, HCP and yardages for you.")
+            Text("Photograph your card and Scratch Scorecard will build the digital version, filling in par, HCP and yardages for you.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

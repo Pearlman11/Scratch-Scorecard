@@ -1,9 +1,11 @@
-# Golf Tracker
+# Scratch Scorecard
 
 An iPhone app that turns a photograph of a paper golf scorecard into a digital one, keeps the original
 photo attached to the saved round, and scratches the course off a Georgia map.
 
-Working name. Branding is deliberately untouched.
+Product name: **Scratch Scorecard**. The Xcode target, scheme, and `App/GolfTracker/` folder keep the
+historical `GolfTracker` names so paths and CI stay stable; the parser package remains `ScorecardKit`.
+Bundle id: `com.pearlman.scratchscorecard`.
 
 ---
 
@@ -41,7 +43,7 @@ scroll past and save.
 ```
 Package.swift                  SwiftPM package for ScorecardKit + tests
 project.yml                    XcodeGen spec for the iOS app target
-Scripts/generate-project.sh    Generates GolfTracker.xcodeproj
+Scripts/generate-project.sh    Generates GolfTracker.xcodeproj (gitignored; do not commit)
 Scripts/run-tests.sh           swift test
 
 Sources/ScorecardKit/
@@ -90,18 +92,22 @@ The Simulator has no camera, so **Photograph Scorecard** is unavailable there. U
 drag a scorecard image onto the simulator window first to put it in the photo library. This is the fastest
 way to iterate on parsing.
 
-The Xcode project is generated rather than committed: it is derived entirely from the file tree plus
-`project.yml`, so it cannot drift from the files on disk, and adding a file never causes a merge conflict
-in a three-thousand-line `pbxproj`.
+**Generate, don't commit.** `GolfTracker.xcodeproj` is listed in `.gitignore`. It is derived entirely from
+the file tree plus `project.yml`, so it cannot drift from the files on disk, and adding a file never causes
+a merge conflict in a three-thousand-line `pbxproj`. CI and `Scripts/build-local.sh` both run
+`Scripts/generate-project.sh` (or `xcodegen generate`) before building the app — never check the project in.
+
+After changing `project.yml` or `App/GolfTracker/Resources/Info.plist`, regenerate with
+`Scripts/generate-project.sh` so your local project picks up the new settings (bundle id, plist path, etc.).
 
 ### The app, on your iPhone
 
-1. `open GolfTracker.xcodeproj`
+1. `Scripts/generate-project.sh` then `open GolfTracker.xcodeproj`
 2. Select the **GolfTracker** target → **Signing & Capabilities**.
 3. Tick **Automatically manage signing** and choose your **Team**. If none is listed, add your Apple ID
    under Xcode → Settings → Accounts; a free Apple ID works.
-4. Change the **Bundle Identifier** to something unique to you — `com.<yourname>.golftracker`. The default
-   `com.golftracker.app` will be rejected if anyone else has already registered it.
+4. The default bundle id is `com.pearlman.scratchscorecard`. Change it only if that id is already taken on
+   your team, or you need a personal variant.
 5. Plug in your iPhone, select it as the run destination, press **Run**.
 6. On the phone, the first launch is blocked until you trust the certificate:
    Settings → General → VPN & Device Management → your Apple ID → **Trust**.

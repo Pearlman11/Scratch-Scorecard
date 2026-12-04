@@ -80,6 +80,19 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      # Generate, don't commit: GolfTracker.xcodeproj is gitignored and must be produced here from
+      # project.yml. Never check the generated project into the repo.
+      - name: Assert generated xcodeproj is not tracked
+        run: |
+          if git ls-files --error-unmatch GolfTracker.xcodeproj >/dev/null 2>&1 \
+             || git ls-files 'GolfTracker.xcodeproj/**' | grep -q .; then
+            echo "::error::GolfTracker.xcodeproj is tracked in git. It must stay generated-only" \
+                 "(see .gitignore and Scripts/generate-project.sh). Remove it from the index."
+            git ls-files 'GolfTracker.xcodeproj/**' || true
+            exit 1
+          fi
+          echo "OK: GolfTracker.xcodeproj is not tracked."
+
       - name: Generate project
         run: xcodegen generate
 

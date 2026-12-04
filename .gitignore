@@ -19,5 +19,5 @@ Package.resolved
 # macOS
 .DS_Store
 
-# Generated
-GolfTracker.xcodeproj/project.xcworkspace/xcuserdata/
+# Generated Xcode project — produce with Scripts/generate-project.sh; do not commit.
+GolfTracker.xcodeproj/

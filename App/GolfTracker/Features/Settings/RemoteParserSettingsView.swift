@@ -96,7 +96,7 @@ struct RemoteParseConsentView: View {
                     Text("This sends your photo off the phone")
                         .font(.title2.bold())
 
-                    Text("Everything else in Golf Tracker runs on this device. Reading the handwriting with AI does not: the scorecard photo is sent to the server you set up, which passes it to a vision model and returns the scores it read.")
+                    Text("Everything else in Scratch Scorecard runs on this device. Reading the handwriting with AI does not: the scorecard photo is sent to the server you set up, which passes it to a vision model and returns the scores it read.")
 
                     Text("The photo has your handwriting on it and probably your name. Only send it somewhere you are happy for it to go.")
 
