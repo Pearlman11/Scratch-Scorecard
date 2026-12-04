@@ -233,4 +233,72 @@ public struct CourseTemplate: Codable, Hashable, Sendable, Identifiable {
             return false
         }
     }
+
+    /// How complete the hole-level catalog entry is for UI badges (map, picker, detail).
+    ///
+    /// Completeness is about *presence* of printed layout data (par / HCP / yardages), not about whether
+    /// player scores exist — templates never hold scores.
+    public var holeDataCompleteness: HoleDataCompleteness {
+        guard isHoleCountKnown else { return .none }
+
+        let parsComplete = hasUsableHoleData
+        let handicapsComplete = handicapIndices.count == holeCount
+            && !handicapIndices.contains(where: { $0 == nil })
+        let hasAnyTeeYardage = teeSets.contains { tee in
+            tee.yardages.contains(where: { $0 != nil })
+        }
+        let hasCompleteTee = teeSets.contains(where: \.hasCompleteYardages)
+
+        if parsComplete && handicapsComplete && hasCompleteTee {
+            return .complete
+        }
+        if parsComplete || handicapsComplete || hasAnyTeeYardage {
+            return .partial
+        }
+        return .none
+    }
+
+    /// Convenience for map/list badges: the course has a full printed layout on file.
+    public var hasCompleteHoleData: Bool {
+        holeDataCompleteness == .complete
+    }
+}
+
+/// How much hole-level data a catalog course currently carries.
+public enum HoleDataCompleteness: String, Codable, Sendable, CaseIterable, Comparable {
+    /// Identity only — no pars, stroke indices or yardages.
+    case none
+    /// Some printed layout values are known; gaps remain.
+    case partial
+    /// Pars, stroke indices and at least one complete tee yardage row are all present.
+    case complete
+
+    private var rank: Int {
+        switch self {
+        case .none: return 0
+        case .partial: return 1
+        case .complete: return 2
+        }
+    }
+
+    public static func < (lhs: HoleDataCompleteness, rhs: HoleDataCompleteness) -> Bool {
+        lhs.rank < rhs.rank
+    }
+
+    /// Short label for map pins and course lists.
+    public var badgeTitle: String {
+        switch self {
+        case .none: return "Identity only"
+        case .partial: return "Partial card"
+        case .complete: return "Full card"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .none: return "circle.dashed"
+        case .partial: return "rectangle.badge.checkmark"
+        case .complete: return "checkmark.seal.fill"
+        }
+    }
 }

@@ -145,4 +145,20 @@ final class CatalogIntegrityTests: XCTestCase {
             XCTAssertTrue(template.identity.matchableNames.contains(template.identity.name))
         }
     }
+
+    func testHoleDataCompletenessMatchesTheSeedPolicy() {
+        for template in catalog {
+            if template.id == "ga-steel-canyon" {
+                XCTAssertEqual(template.holeDataCompleteness, .complete)
+                XCTAssertTrue(template.hasCompleteHoleData)
+            } else {
+                XCTAssertEqual(
+                    template.holeDataCompleteness,
+                    .none,
+                    "\(template.id) must stay identity-only until a real card fills it"
+                )
+                XCTAssertFalse(template.hasCompleteHoleData)
+            }
+        }
+    }
 }

@@ -124,6 +124,142 @@ final class LearnedTemplateAndRemoteTests: XCTestCase {
         XCTAssertFalse(json.lowercased().contains("\"score\""))
     }
 
+    // MARK: - Partial catalog gap-fill
+
+    /// A partial Wolf Creek entry: pars on file, no handicaps or tees — still `mayRestoreStaticData`.
+    private func partialWolfCreekTemplate() throws -> CourseTemplate {
+        let seed = try XCTUnwrap(GeorgiaCourseCatalog.template(withID: "ga-wolf-creek"))
+        let pars: [Int?] = [4, 3, 5, 4, 3, 4, 5, 3, 4, 4, 3, 4, 5, 3, 4, 4, 3, 4]
+        return CourseTemplate(
+            identity: seed.identity,
+            holeCount: 18,
+            pars: pars,
+            handicapIndices: [],
+            teeSets: [],
+            verification: .partial,
+            source: "Test partial",
+            templateVersion: 2
+        )
+    }
+
+    func testGapFillAddsMissingHandicapsAndYardagesWithoutTouchingKnownPars() throws {
+        let existing = try partialWolfCreekTemplate()
+        XCTAssertTrue(existing.mayRestoreStaticData)
+        XCTAssertEqual(existing.holeDataCompleteness, .partial)
+
+        var parsed = confirmedWolfCreekParse()
+        // Simulate post-reparse: pars already restored from the partial template.
+        for index in parsed.holes.indices {
+            if let par = existing.par(forHole: parsed.holes[index].holeNumber) {
+                parsed.holes[index].par = .template(par)
+            }
+        }
+        XCTAssertFalse(
+            LearnedTemplateBuilder.canBuildTemplate(from: parsed),
+            "Template-provenance pars must block a full rebuild"
+        )
+        XCTAssertTrue(LearnedTemplateBuilder.canFillGaps(in: existing, from: parsed))
+
+        let filled = try LearnedTemplateBuilder.fillGaps(in: existing, from: parsed)
+        XCTAssertEqual(filled.pars, existing.pars, "Known pars must not be overwritten")
+        XCTAssertEqual(filled.handicapIndices.compactMap { $0 }.count, 18)
+        XCTAssertEqual(filled.teeSets.map(\.name), ["Blue"])
+        XCTAssertEqual(filled.teeSets.first?.totalYardage, 6120)
+        XCTAssertEqual(filled.verification, .userConfirmed)
+        XCTAssertEqual(filled.holeDataCompleteness, .complete)
+        XCTAssertGreaterThan(filled.templateVersion, existing.templateVersion)
+
+        let encoded = try JSONEncoder().encode(filled)
+        let json = try XCTUnwrap(String(data: encoded, encoding: .utf8))
+        XCTAssertFalse(json.lowercased().contains("playerscore"))
+    }
+
+    func testGapFillUsesPreReparseSnapshotWhenLiveCardLostOCRProvenance() throws {
+        let existing = try partialWolfCreekTemplate()
+        let beforeReparse = confirmedWolfCreekParse()
+        let snapshot = LearnedTemplateBuilder.PromotableStaticSnapshot.capturingPromotable(from: beforeReparse)
+        XCTAssertFalse(snapshot.isEmpty)
+
+        // After re-parse every static field is template-sourced — live card cannot promote.
+        var afterReparse = beforeReparse
+        for index in afterReparse.holes.indices {
+            afterReparse.holes[index].par = .template(existing.par(forHole: index + 1) ?? 4)
+            afterReparse.holes[index].handicapIndex = .template(index + 1)
+            afterReparse.holes[index].yardage = .template(350)
+        }
+        XCTAssertFalse(LearnedTemplateBuilder.canFillGaps(in: existing, from: afterReparse))
+        XCTAssertTrue(LearnedTemplateBuilder.canFillGaps(in: existing, from: snapshot))
+
+        let filled = try LearnedTemplateBuilder.fillGaps(in: existing, from: snapshot)
+        XCTAssertEqual(filled.handicapIndices[0], 5)
+        XCTAssertEqual(filled.teeSets.first?.yardages[0], 380)
+        XCTAssertEqual(
+            LearnedTemplateBuilder.gapFillSummary(existing: existing, from: snapshot)?.lowercased().contains("handicap"),
+            true
+        )
+    }
+
+    func testGapFillNeverOverwritesAnExistingYardage() throws {
+        let seed = try XCTUnwrap(GeorgiaCourseCatalog.template(withID: "ga-wolf-creek"))
+        var existingYardages = Array(repeating: Optional(300), count: 18)
+        existingYardages[0] = 999
+        existingYardages[1] = nil
+        let existing = CourseTemplate(
+            identity: seed.identity,
+            holeCount: 18,
+            pars: [4, 3, 5, 4, 3, 4, 5, 3, 4, 4, 3, 4, 5, 3, 4, 4, 3, 4],
+            handicapIndices: Array(1...18).map { Optional($0) },
+            teeSets: [TeeSetTemplate(name: "Blue", colorName: "blue", yardages: existingYardages)],
+            verification: .partial,
+            templateVersion: 3
+        )
+
+        let snapshot = LearnedTemplateBuilder.PromotableStaticSnapshot(
+            holes: (1...18).map { number in
+                .init(holeNumber: number, par: nil, handicapIndex: nil, yardage: 400)
+            },
+            teeName: "Blue"
+        )
+        let filled = try LearnedTemplateBuilder.fillGaps(in: existing, from: snapshot)
+        XCTAssertEqual(filled.teeSets.first?.yardages[0], 999, "Known yardage stays")
+        XCTAssertEqual(filled.teeSets.first?.yardages[1], 400, "Missing yardage fills from the card")
+    }
+
+    func testGapFillRefusesACompleteCatalogEntry() throws {
+        let steel = SteelCanyonTemplate.template
+        XCTAssertEqual(steel.holeDataCompleteness, .complete)
+        let parsed = confirmedWolfCreekParse()
+        XCTAssertFalse(LearnedTemplateBuilder.canFillGaps(in: steel, from: parsed))
+        XCTAssertThrowsError(try LearnedTemplateBuilder.fillGaps(in: steel, from: parsed)) { error in
+            guard case LearnedTemplateBuilder.BuildFailure.noGapsToFill = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+    }
+
+    func testTemplatesForMatchingStyleReplacementKeepsSeedCompletenessElsewhere() throws {
+        // Mirrors CourseRepository.templatesForMatching: learned replaces seed for one id only.
+        let learned = try LearnedTemplateBuilder.build(
+            from: confirmedWolfCreekParse(),
+            improving: GeorgiaCourseCatalog.template(withID: "ga-wolf-creek")
+        )
+        let merged = GeorgiaCourseCatalog.templates.map { $0.id == "ga-wolf-creek" ? learned : $0 }
+        XCTAssertEqual(
+            merged.first { $0.id == "ga-wolf-creek" }?.holeDataCompleteness,
+            HoleDataCompleteness.complete
+        )
+        XCTAssertEqual(
+            CourseCatalogSearch.coursesWithCompleteHoleData(in: merged).map(\.id).sorted(),
+            ["ga-steel-canyon", "ga-wolf-creek"]
+        )
+        // Qualify `.none` — optional context would otherwise bind Optional.none.
+        XCTAssertEqual(
+            merged.first { $0.id == "ga-bobby-jones" }?.holeDataCompleteness,
+            HoleDataCompleteness.none,
+            "Unrelated identity-only seeds must stay untouched"
+        )
+    }
+
     // MARK: - Remote service
 
     func testTheShippingRemoteServiceIsDisabledAndTheAppStillWorks() async throws {

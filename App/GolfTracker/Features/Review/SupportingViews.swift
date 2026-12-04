@@ -89,6 +89,7 @@ struct OriginalPhotoView: View {
 ///
 /// Shown whenever identification was not confident. Courses the matcher considered plausible are surfaced
 /// first, because when the parser is unsure it is usually unsure between two or three specific cards.
+/// Search uses `CourseCatalogSearch` so aliases and layout names hit the same way as the map catalog.
 struct CoursePickerView: View {
     let templates: [CourseTemplate]
     let suggestedIDs: [String]
@@ -102,13 +103,11 @@ struct CoursePickerView: View {
         suggestedIDs.compactMap { id in templates.first { $0.id == id } }
     }
 
-    private var filtered: [CourseTemplate] {
-        guard !searchText.isEmpty else { return templates }
-        let query = TextNormalizer.normalizeName(searchText)
-        return templates.filter {
-            TextNormalizer.normalizeName($0.identity.displayName).contains(query)
-                || TextNormalizer.normalizeName($0.identity.city).contains(query)
+    private var results: [CourseTemplate] {
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return templates
         }
+        return CourseCatalogSearch.search(query: searchText, in: templates).map(\.template)
     }
 
     var body: some View {
@@ -120,7 +119,7 @@ struct CoursePickerView: View {
                     }
                 }
                 Section(searchText.isEmpty ? "All Georgia courses" : "Results") {
-                    ForEach(filtered) { template in row(template) }
+                    ForEach(results) { template in row(template) }
                 }
             }
             .searchable(text: $searchText, prompt: "Search Georgia courses")
@@ -145,14 +144,10 @@ struct CoursePickerView: View {
                         .foregroundStyle(.primary)
                     HStack(spacing: 6) {
                         Text(template.identity.city)
-                        if template.mayRestoreStaticData {
-                            Label("Card on file", systemImage: "checkmark.seal.fill")
-                                .labelStyle(.titleAndIcon)
-                                .foregroundStyle(Theme.accent)
-                        }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HoleDataBadge(completeness: template.holeDataCompleteness)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if template.id == selectedID {
