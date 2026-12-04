@@ -237,6 +237,75 @@ final class LearnedTemplateAndRemoteTests: XCTestCase {
         }
     }
 
+    func testOneCompleteTeeDoesNotMarkTheCardFullOrBlockSiblingTeeGapFill() throws {
+        let seed = try XCTUnwrap(GeorgiaCourseCatalog.template(withID: "ga-wolf-creek"))
+        let pars: [Int?] = [4, 3, 5, 4, 3, 4, 5, 3, 4, 4, 3, 4, 5, 3, 4, 4, 3, 4]
+        let handicaps: [Int?] = Array(1...18).map { Optional($0) }
+        var whiteYardages = Array(repeating: Optional(350), count: 18)
+        whiteYardages[0] = nil
+        whiteYardages[3] = nil
+        let existing = CourseTemplate(
+            identity: seed.identity,
+            holeCount: 18,
+            pars: pars,
+            handicapIndices: handicaps,
+            teeSets: [
+                TeeSetTemplate(name: "Blue", colorName: "blue", yardages: Array(repeating: Optional(380), count: 18)),
+                TeeSetTemplate(name: "White", colorName: "white", yardages: whiteYardages)
+            ],
+            verification: .partial,
+            templateVersion: 4
+        )
+
+        XCTAssertEqual(
+            existing.holeDataCompleteness,
+            .partial,
+            "One complete tee must not earn a Full card badge while another tee still has nils"
+        )
+        XCTAssertFalse(existing.hasCompleteHoleData)
+        XCTAssertEqual(HoleDataCompleteness.partial.badgeTitle, "Partial card")
+
+        let snapshot = LearnedTemplateBuilder.PromotableStaticSnapshot(
+            holes: (1...18).map { number in
+                .init(holeNumber: number, par: nil, handicapIndex: nil, yardage: 320)
+            },
+            teeName: "White"
+        )
+        XCTAssertTrue(LearnedTemplateBuilder.canFillGaps(in: existing, from: snapshot))
+
+        let filled = try LearnedTemplateBuilder.fillGaps(in: existing, from: snapshot)
+        XCTAssertEqual(filled.teeSets.first { $0.name == "Blue" }?.yardages, existing.teeSets[0].yardages)
+        XCTAssertEqual(filled.teeSets.first { $0.name == "White" }?.yardages[0], 320)
+        XCTAssertEqual(filled.teeSets.first { $0.name == "White" }?.yardages[3], 320)
+        XCTAssertEqual(filled.teeSets.first { $0.name == "White" }?.yardages[1], 350, "Known White yardages stay")
+        XCTAssertEqual(filled.verification, .userConfirmed)
+        XCTAssertEqual(filled.holeDataCompleteness, .complete)
+    }
+
+    func testPreservingPrintedSnapshotKeepsOCRAcrossEmptyCourseRecapture() {
+        let before = confirmedWolfCreekParse()
+        let printed = LearnedTemplateBuilder.PromotableStaticSnapshot.capturingPromotable(from: before)
+        XCTAssertFalse(printed.isEmpty)
+
+        var afterTemplateApply = before
+        for index in afterTemplateApply.holes.indices {
+            afterTemplateApply.holes[index].par = .template(4)
+            afterTemplateApply.holes[index].handicapIndex = .template(index + 1)
+            afterTemplateApply.holes[index].yardage = .template(350)
+        }
+        let preserved = LearnedTemplateBuilder.PromotableStaticSnapshot.preservingPrinted(
+            existing: printed,
+            capturingFrom: afterTemplateApply
+        )
+        XCTAssertEqual(preserved, printed)
+
+        let fresh = LearnedTemplateBuilder.PromotableStaticSnapshot.preservingPrinted(
+            existing: printed,
+            capturingFrom: before
+        )
+        XCTAssertEqual(fresh, printed)
+    }
+
     func testTemplatesForMatchingStyleReplacementKeepsSeedCompletenessElsewhere() throws {
         // Mirrors CourseRepository.templatesForMatching: learned replaces seed for one id only.
         let learned = try LearnedTemplateBuilder.build(

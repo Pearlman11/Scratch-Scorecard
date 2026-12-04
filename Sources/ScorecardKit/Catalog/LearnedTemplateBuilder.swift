@@ -79,6 +79,17 @@ public enum LearnedTemplateBuilder {
             }
             return PromotableStaticSnapshot(holes: holes, teeName: scorecard.candidateTee)
         }
+
+        /// Prefer a fresh printed capture when the live card still has OCR/userEdited static rows;
+        /// otherwise keep the earlier snapshot so a later course pick cannot erase printed evidence.
+        public static func preservingPrinted(
+            existing: PromotableStaticSnapshot?,
+            capturingFrom scorecard: ParsedScorecard
+        ) -> PromotableStaticSnapshot? {
+            let capture = capturingPromotable(from: scorecard)
+            if !capture.isEmpty { return capture }
+            return existing
+        }
     }
 
     /// Whether this parse could be saved as a template for `identity`.
@@ -103,6 +114,8 @@ public enum LearnedTemplateBuilder {
         in existing: CourseTemplate,
         from snapshot: PromotableStaticSnapshot
     ) -> Bool {
+        // `.complete` now means every tee on file is full, so this gate no longer blocks gap-fill of
+        // sibling tees that still have nils (those templates stay `.partial`).
         guard existing.holeDataCompleteness != .complete else { return false }
         guard !snapshot.isEmpty else { return false }
         return !gapFillPlan(existing: existing, snapshot: snapshot).isEmpty

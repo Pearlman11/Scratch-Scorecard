@@ -142,13 +142,20 @@ final class ScorecardReviewModel {
     func selectCourse(_ template: CourseTemplate) async {
         // Snapshot before re-parse: a partial template will replace OCR static rows with
         // `.verifiedCourseTemplate`, which must not be re-promoted — gap-fill reads this snapshot instead.
-        staticSnapshotBeforeTemplateApply = .capturingPromotable(from: scorecard)
+        // Later course picks must not replace a printed snapshot with an empty/template-sourced capture.
+        staticSnapshotBeforeTemplateApply = LearnedTemplateBuilder.PromotableStaticSnapshot.preservingPrinted(
+            existing: staticSnapshotBeforeTemplateApply,
+            capturingFrom: scorecard
+        )
         await reparse(forcedTemplateID: template.id, forcedTeeName: nil)
         // After the golfer confirms identity, default to filling / gap-filling when this card can teach it.
         shouldSaveLearnedTemplate = canOfferTemplateLearning
     }
 
     /// Re-parses with the golfer's chosen tee, refreshing every yardage from the template.
+    ///
+    /// Does not revive `shouldSaveLearnedTemplate` — an opt-out of "Fill catalog from this card" survives
+    /// tee changes. Course selection is the path that may default the toggle on.
     func selectTee(_ teeName: String) async {
         await reparse(
             forcedTemplateID: scorecard.candidateCourse?.id,
@@ -192,11 +199,9 @@ final class ScorecardReviewModel {
             updated.setScore(value, forHole: hole)
         }
         scorecard = updated
-        if canOfferTemplateLearning {
-            shouldSaveLearnedTemplate = true
-        } else {
-            shouldSaveLearnedTemplate = false
-        }
+        // Intentionally leave `shouldSaveLearnedTemplate` alone: tee changes and other reparses must not
+        // force the fill toggle back on after the golfer opted out. `selectCourse` defaults it after
+        // identity is confirmed; save still gates on `canOfferTemplateLearning`.
     }
 
     /// Player IDs are regenerated on each parse, so a re-parse re-identifies the golfer's row by position.
@@ -448,7 +453,8 @@ final class ScorecardReviewModel {
             return LearnedTemplateBuilder.canBuildTemplate(from: scorecard)
         }
 
-        guard template.holeDataCompleteness != .complete else { return false }
+        // Offer whenever the live card or printed snapshot can still teach missing layout — including
+        // remaining tee yardages on a template that already has one complete tee (badge may be `.partial`).
         if LearnedTemplateBuilder.canFillGaps(in: template, from: scorecard) {
             return true
         }
