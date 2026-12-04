@@ -23,16 +23,18 @@ public enum CourseCatalogSearch {
         }
     }
 
-    /// Filters `templates` to those whose searchable fields contain `query`.
+    /// Filters `templates` to those whose searchable fields match `query`.
     ///
     /// Empty / whitespace-only queries return the full list unchanged (catalog browse mode).
+    /// Single-character queries require a field **prefix** (not a mid-string `contains`) so letters
+    /// like `a` / `g` do not dump every Georgia seed whose name happens to include that letter.
     public static func filter(query: String, in templates: [CourseTemplate]) -> [CourseTemplate] {
         let normalizedQuery = TextNormalizer.normalizeName(query)
         guard !normalizedQuery.isEmpty else { return templates }
 
         return templates.filter { template in
             searchableFields(for: template).contains { field in
-                TextNormalizer.normalizeName(field).contains(normalizedQuery)
+                fieldMatches(TextNormalizer.normalizeName(field), query: normalizedQuery)
             }
         }
     }
@@ -42,6 +44,7 @@ public enum CourseCatalogSearch {
     /// Substring hits score highly; otherwise fuzzy name similarity is used so a mistyped
     /// `steel canyn` still surfaces Steel Canyon. Returns only hits at or above `minimumScore`,
     /// sorted best-first. Empty queries return every template at score `0` in the input order.
+    /// Single-character queries only earn the contains-tier score on a field **prefix**, matching `filter`.
     public static func search(
         query: String,
         in templates: [CourseTemplate],
@@ -63,7 +66,7 @@ public enum CourseCatalogSearch {
                 var score: Double
                 if normalizedField == normalizedQuery {
                     score = 1.0
-                } else if normalizedField.contains(normalizedQuery) {
+                } else if fieldMatches(normalizedField, query: normalizedQuery) {
                     // Prefer earlier / shorter contains matches (e.g. city "Atlanta" over a long alias).
                     let coverage = Double(normalizedQuery.count) / Double(normalizedField.count)
                     score = 0.82 + (0.17 * coverage)
@@ -114,5 +117,16 @@ public enum CourseCatalogSearch {
             fields.append(layout)
         }
         return Array(Set(fields))
+    }
+
+    /// Substring match for multi-character queries; prefix-only for a single character.
+    ///
+    /// Without the prefix rule, `a` matches every Atlanta/Acworth/Athens seed (and nearly every name
+    /// that contains the letter), and `g` matches every `Golf …` name — flooding the picker.
+    static func fieldMatches(_ normalizedField: String, query normalizedQuery: String) -> Bool {
+        if normalizedQuery.count <= 1 {
+            return normalizedField.hasPrefix(normalizedQuery)
+        }
+        return normalizedField.contains(normalizedQuery)
     }
 }

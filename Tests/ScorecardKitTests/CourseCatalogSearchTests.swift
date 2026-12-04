@@ -139,12 +139,14 @@ final class CourseCatalogSearchTests: XCTestCase {
     }
 
     func testShortStateFragmentsDoNotReturnTheEntireCatalog() {
+        // Single-letter queries are prefix-only; `ga` is a normal contains query but must not
+        // match via identity.state (state is not searchable).
         for query in ["g", "a", "ga", "GA"] {
             let filtered = CourseCatalogSearch.filter(query: query, in: catalog)
             XCTAssertLessThan(
                 filtered.count,
                 catalog.count,
-                "Query \(query) must not match every course via identity.state"
+                "Query \(query) must not dump the entire catalog"
             )
             let searched = CourseCatalogSearch.search(query: query, in: catalog, minimumScore: 0.45)
             XCTAssertLessThan(
@@ -153,6 +155,27 @@ final class CourseCatalogSearchTests: XCTestCase {
                 "Ranked search for \(query) must not surface the whole catalog"
             )
         }
+    }
+
+    func testSingleCharacterQueriesRequireFieldPrefix() {
+        let aFilter = CourseCatalogSearch.filter(query: "a", in: catalog)
+        XCTAssertFalse(aFilter.isEmpty, "Prefix hits like Atlanta / Acworth / Alfred should still appear")
+        XCTAssertTrue(aFilter.allSatisfy { template in
+            CourseCatalogSearch.searchableFields(for: template).contains {
+                TextNormalizer.normalizeName($0).hasPrefix("a")
+            }
+        })
+
+        let gFilter = CourseCatalogSearch.filter(query: "g", in: catalog)
+        XCTAssertTrue(gFilter.allSatisfy { template in
+            CourseCatalogSearch.searchableFields(for: template).contains {
+                TextNormalizer.normalizeName($0).hasPrefix("g")
+            }
+        })
+
+        // Multi-character contains still works (e.g. city / name "Atlanta").
+        let atlanta = CourseCatalogSearch.filter(query: "at", in: catalog)
+        XCTAssertTrue(atlanta.contains { $0.identity.city == "Atlanta" })
     }
 
     func testPartialCompletenessIsBetweenNoneAndComplete() throws {

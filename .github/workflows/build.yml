@@ -1,4 +1,5 @@
 name: Build
+# ci-kick: catalog-search-hotfix
 
 # Two jobs, deliberately ordered cheapest-first.
 #
